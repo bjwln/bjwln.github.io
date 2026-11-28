@@ -1149,6 +1149,26 @@ async function vSettings() {
         <label class="wide">ADMIN_TOKEN(即线上管理密码)<input type="password" id="s-cftoken" value="${esc(s.cfToken)}" placeholder="Cloudflare Pages 环境变量 ADMIN_TOKEN"></label>
       </div>
       <p class="muted" style="font-size:12px">Token 保存在本机 admin/data/settings.json(已 gitignore),仅本机服务使用。</p></div>
+    <div class="panel"><h3>Cloudflare 部署清理(Deployment Storage 10GB 限额)</h3>
+      <div class="fm-grid">
+        <label class="wide">Cloudflare API Token<input type="password" id="s-cfapitoken" value="${esc(s.cfApiToken || '')}" placeholder="需「Cloudflare Pages 编辑」权限(dashboard → 我的个人资料 → API 令牌)"></label>
+        <label class="wide">Account ID<input id="s-cfaccount" value="${esc(s.cfAccountId || '')}" placeholder="Cloudflare 控制台账户首页右侧的「帐户 ID」"></label>
+        <label>Pages 项目名<input id="s-cfproject" value="${esc(s.cfPagesProject || 'tysweb')}"></label>
+        <label>保留最近 N 个部署<input type="number" min="1" id="s-cfkeep" value="${s.cfDeployKeep ?? 5}"></label>
+      </div>
+      <div class="flex" style="margin-top:8px"><button class="ghost" onclick="cleanupDeployments()">🧹 立即清理一次</button>
+        <span class="muted" style="font-size:12px">每次「发布」后会自动清理;删除最旧的部署,只保留最近 N 个(当前正在服务的部署不可删)。未填 Token 时自动跳过。</span></div>
+      <div id="cf-clean-result" class="muted" style="font-size:12px;margin-top:6px"></div></div>
+    <div class="panel"><h3>Vercel 部署清理(Deployment Storage 10GB 限额)</h3>
+      <div class="fm-grid">
+        <label class="wide">Vercel Access Token<input type="password" id="s-vcrtoken" value="${esc(s.vercelToken || '')}" placeholder="vercel.com → 头像 → Settings → Tokens 创建(整帐户范围即可)"></label>
+        <label class="wide">团队 slug<input id="s-vcrtteam" value="${esc(s.vercelTeam || 'bjwlns-projects')}" placeholder="团队首页网址里的名字,如 bjwlns-projects"></label>
+        <label>保留最近 N 个部署<input type="number" min="1" id="s-vcrtkeep" value="${s.vercelKeep ?? 5}"></label>
+        <label class="wide">本机代理(可选)<input id="s-vcrtproxy" value="${esc(s.vercelProxy || '')}" placeholder="api.vercel.com 直连超时时填,如 http://127.0.0.1:7897"></label>
+      </div>
+      <div class="flex" style="margin-top:8px"><button class="ghost" onclick="cleanupVercelDeployments()">🧹 立即清理一次</button>
+        <span class="muted" style="font-size:12px">每次「发布」后自动清理;Vercel 用量按 GB-months 计,删除后数字要 24h+ 才回落。未填 Token 时自动跳过。</span></div>
+      <div id="vcr-clean-result" class="muted" style="font-size:12px;margin-top:6px"></div></div>
     <div class="panel"><h3>B站 Cookie(追番集数同步用,可选)</h3>
       <div class="flex"><textarea id="s-bilicookie" rows="2" class="w3" placeholder="浏览器登录B站后,F12 → 网络 → 任一请求 → 复制请求头里的 Cookie 值">${esc(s.biliCookie || '')}</textarea></div>
       <p class="muted" style="font-size:12px">动态漫条目的 view 接口常被 B 站风控(412),填入登录 Cookie 可大幅提高同步成功率。保存在本机,不会上传。</p></div>
@@ -1184,10 +1204,30 @@ async function backupDB() {
   $('#backup-result').textContent = '最近备份: ' + r.file + '(' + Object.entries(r.counts).map(([k, n]) => k + ' ' + n + ' 条').join(', ') + ')';
   toast('备份完成: ' + r.file, 'ok');
 }
+async function cleanupDeployments() {
+  const el = $('#cf-clean-result');
+  el.textContent = '保存设置并清理中…';
+  await saveSettings(); // 先把当前填写的 Token/Account ID 落盘,避免"填完忘保存"
+  const r = await api('/api/cf/deployments/cleanup', { method: 'POST', json: { keep: Number($('#s-cfkeep').value) || undefined } });
+  el.textContent = `项目 ${r.project}:原有 ${r.total} 个部署,已删 ${r.deleted} 个,现存 ${r.kept} 个` + (r.failed.length ? `;${r.failed.length} 个未能删除(当前服务中的部署不可删)` : '');
+  toast(`已清理 ${r.deleted} 个历史部署,现存 ${r.kept} 个`, 'ok');
+}
+async function cleanupVercelDeployments() {
+  const el = $('#vcr-clean-result');
+  el.textContent = '保存设置并清理中…';
+  await saveSettings();
+  const r = await api('/api/vercel/deployments/cleanup', { method: 'POST', json: { keep: Number($('#s-vcrtkeep').value) || undefined } });
+  el.textContent = `团队 ${r.team}:原有 ${r.total} 个部署,已删 ${r.deleted} 个,现存 ${r.kept} 个` + (r.failed.length ? `;${r.failed.length} 个未能删除` : '');
+  toast(`已清理 ${r.deleted} 个 Vercel 历史部署,现存 ${r.kept} 个(用量 24h 后回落)`, 'ok');
+}
 async function saveSettings() {
   await api('/api/settings', { method: 'PUT', json: {
     cfBaseUrl: $('#s-cfurl').value.trim(),
     cfToken: $('#s-cftoken').value.trim(),
+    cfApiToken: $('#s-cfapitoken').value.trim(),
+    cfAccountId: $('#s-cfaccount').value.trim(),
+    cfPagesProject: $('#s-cfproject').value.trim() || 'tysweb',
+    cfDeployKeep: Number($('#s-cfkeep').value) || 5,
     host: $('#s-host').value,
     port: Number($('#s-port').value) || 14001,
     previewPort: Number($('#s-pvport').value) || 4000,

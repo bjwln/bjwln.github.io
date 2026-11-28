@@ -4,6 +4,8 @@ date: 2026-11-14 00:00:00
 research: Small-pro
 research_order: 3
 description: 保障当程序的安全性和结果的可复现性
+cover: cover.jpg
+cover_fit: contain
 ---
 
 # 数据集

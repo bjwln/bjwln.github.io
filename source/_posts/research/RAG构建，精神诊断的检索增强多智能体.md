@@ -4,6 +4,8 @@ date: 2026-11-23 00:00:00
 research: Small-pro
 research_order: 3
 description: "MoodAngels: A Retrieval-augmented Multi-agent Framework for Psychiatry Diagnosis\nNeurIPS \_2025\n是研究抑郁症的"
+cover: cover.jpg
+cover_fit: contain
 ---
 
 

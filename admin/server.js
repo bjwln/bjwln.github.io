@@ -13,6 +13,8 @@ const taxonomy = require('./lib/taxonomy');
 const media = require('./lib/media');
 const build = require('./lib/build');
 const cf = require('./lib/cf');
+const cfdeploy = require('./lib/cfdeploy');
+const verceldeploy = require('./lib/verceldeploy');
 const bangumisync = require('./lib/bangumisync');
 const settings = require('./lib/settings');
 const ai = require('./lib/ai');
@@ -167,6 +169,10 @@ app.post('/api/cf/bangumi/action', U.wrap(async (req, res) => res.json(await cf.
 app.post('/api/bangumi/sync', U.wrap(async (req, res) => {
   res.json(await bangumisync.syncAll());
 }));
+// 清理 Cloudflare Pages 历史部署(Deployment Storage 免费额度 10GB,超限自动删最旧的)
+app.post('/api/cf/deployments/cleanup', U.wrap(async (req, res) => res.json(await cfdeploy.cleanup({ keep: req.body?.keep }))));
+// 清理 Vercel 历史部署(同样 10GB 限额)
+app.post('/api/vercel/deployments/cleanup', U.wrap(async (req, res) => res.json(await verceldeploy.cleanup({ keep: req.body?.keep }))));
 app.get('/api/cf/export', U.wrap(async (req, res) => {
   const data = await cf.exportAll();
   const file = 'd1-backup-' + U.fmtDate(new Date()).replace(/[: ]/g, '-') + '.json';

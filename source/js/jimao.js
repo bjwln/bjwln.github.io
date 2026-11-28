@@ -1,9 +1,10 @@
 /* ============================================================
    几猫港区 · Jimao Port —— 浏览器 FPS
    灵感致敬小红书 @7Hui「几猫」概念演示(复刻练习)
-   Three.js r152 · 贴图与音效全部由代码实时生成 · 本地运行无联网
+   Three.js r152 · 枪械模型: Quaternius「Low Poly Animated Guns」(CC0) · 贴图与音效由代码实时生成 · 本地运行无联网
    ============================================================ */
 import * as THREE from '/js/lib/three.module.min.js';
+import { GLTFLoader } from '/js/lib/addons/loaders/GLTFLoader.js';
 
 /* ---------- 小工具 ---------- */
 const $ = id => document.getElementById(id);
@@ -1408,6 +1409,7 @@ raycaster.camera = camera; // Sprite.raycast 需要引用相机,否则 intersect
 /* 枪模:「几猫九式·改」能量突击步枪(程序化拼装,科技感) */
 const gun = new THREE.Group();
 let magMesh, muzzle, muzzleFlash, muzzleLight, reticleMesh, gunCellMat, ammoPanelTex;
+let panel, handR, foreR, handL, foreL, handPistol, forePistol, magAnchor;
 function makeAmmoPanelTex() {
   const c = document.createElement('canvas'); c.width = 64; c.height = 32;
   ammoPanelTex = new THREE.CanvasTexture(c);
@@ -1435,6 +1437,7 @@ function buildGun() {
   const mk = (w, h, d, mat, x, y, z, rx = 0) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     m.position.set(x, y, z); m.rotation.x = rx;
+    m.userData.jmBody = true;   // 标记:CC0 枪模加载成功后移除的程序化枪身
     gun.add(m); return m;
   };
   // —— 上下两段式机匣 + 顶部导轨 ——
@@ -1447,16 +1450,17 @@ function buildGun() {
   for (let i = 0; i < 3; i++) mk(.064, .012, .05, matGlow, 0, .016, -.33 - i * .09);
   // —— 枪管 + 双线圈环 ——
   const barrel = new THREE.Mesh(new THREE.CylinderGeometry(.014, .014, .3, 10), matDark2);
-  barrel.rotation.x = Math.PI / 2; barrel.position.set(0, .012, -.63); gun.add(barrel);
+  barrel.rotation.x = Math.PI / 2; barrel.position.set(0, .012, -.63); barrel.userData.jmBody = true; gun.add(barrel);
   const ringGeo = new THREE.TorusGeometry(.03, .007, 6, 16);
-  const ring1 = new THREE.Mesh(ringGeo, matGlow); ring1.position.set(0, .012, -.55); gun.add(ring1);
-  const ring2 = new THREE.Mesh(ringGeo, matGlow); ring2.position.set(0, .012, -.66); gun.add(ring2);
+  const ring1 = new THREE.Mesh(ringGeo, matGlow); ring1.position.set(0, .012, -.55); ring1.userData.jmBody = true; gun.add(ring1);
+  const ring2 = new THREE.Mesh(ringGeo, matGlow); ring2.position.set(0, .012, -.66); ring2.userData.jmBody = true; gun.add(ring2);
   // —— 能量喷口 ——
   mk(.034, .034, .07, matDark2, 0, .012, -.8);
   mk(.018, .018, .034, matGlow, 0, .012, -.845);
-  // —— 能量弹匣(半透明发光,换弹动画引用) ——
+  // —— 能量弹匣(半透明发光,换弹动画引用;挂在锚点组上,换模后仅移动锚点) ——
   magMesh = mk(.052, .17, .1, gunCellMat, 0, -.15, .02, .14);
-  mk(.056, .02, .104, matDark2, 0, -.058, .02, .14);
+  magMesh.userData.jmBody = false;
+  magAnchor = new THREE.Group(); gun.add(magAnchor); magAnchor.add(magMesh);
   // —— 握把 / 骨架枪托 ——
   mk(.044, .12, .058, matDark2, 0, -.128, .16, .18);
   mk(.04, .05, .2, matBody, 0, -.02, .32);
@@ -1472,7 +1476,7 @@ function buildGun() {
   reticleMesh.position.set(0, .108, -.06);
   gun.add(reticleMesh);
   // —— 枪身弹药读数屏(实时刷新) ——
-  const panel = new THREE.Mesh(new THREE.PlaneGeometry(.052, .026),
+  panel = new THREE.Mesh(new THREE.PlaneGeometry(.052, .026),
     new THREE.MeshBasicMaterial({ map: makeAmmoPanelTex(), transparent: true }));
   panel.position.set(-.04, .012, .04); panel.rotation.y = -Math.PI / 2;
   gun.add(panel);
@@ -1488,13 +1492,13 @@ function buildGun() {
   // —— 第一人称双手(右手握把 + 左手护木) ——
   const matGlove = new THREE.MeshStandardMaterial({ color: 0x20252f, roughness: .85 });
   const matSleeve = new THREE.MeshStandardMaterial({ color: 0x2c3544, roughness: .88 });
-  const foreR = new THREE.Mesh(new THREE.BoxGeometry(.085, .085, .3), matSleeve);
+  foreR = new THREE.Mesh(new THREE.BoxGeometry(.085, .085, .3), matSleeve);
   foreR.position.set(.02, -.055, .2); foreR.rotation.x = .5; gun.add(foreR);
-  const handR = new THREE.Mesh(new THREE.BoxGeometry(.07, .09, .13), matGlove);
+  handR = new THREE.Mesh(new THREE.BoxGeometry(.07, .09, .13), matGlove);
   handR.position.set(0, -.118, .15); handR.rotation.x = .18; gun.add(handR);
-  const foreL = new THREE.Mesh(new THREE.BoxGeometry(.085, .085, .34), matSleeve);
+  foreL = new THREE.Mesh(new THREE.BoxGeometry(.085, .085, .34), matSleeve);
   foreL.position.set(-.095, -.1, -.22); foreL.rotation.set(.5, -.35, .18); gun.add(foreL);
-  const handL = new THREE.Mesh(new THREE.BoxGeometry(.075, .095, .14), matGlove);
+  handL = new THREE.Mesh(new THREE.BoxGeometry(.075, .095, .14), matGlove);
   handL.position.set(-.028, -.052, -.36); handL.rotation.y = .2; gun.add(handL);
   gun.traverse(o => { o.castShadow = false; o.receiveShadow = false; if (o.material) o.material.fog = false; });
   gun.position.set(.22, -.24, -.46);
@@ -1510,6 +1514,7 @@ function buildPistol() {
   const mk = (w, h, d, mat, x, y, z, rx = 0) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     m.position.set(x, y, z); m.rotation.x = rx;
+    m.userData.jmBody = true;   // 标记:CC0 枪模加载成功后移除的程序化枪身
     gunPistol.add(m); return m;
   };
   mk(.048, .052, .27, matBody, 0, .01, -.1);          // 套筒
@@ -1521,10 +1526,10 @@ function buildPistol() {
   // 手(右手持枪)
   const matGlove = new THREE.MeshStandardMaterial({ color: 0x20252f, roughness: .85 });
   const matSleeve = new THREE.MeshStandardMaterial({ color: 0x2c3544, roughness: .88 });
-  const hand = new THREE.Mesh(new THREE.BoxGeometry(.07, .09, .12), matGlove);
-  hand.position.set(0, -.085, -.01); hand.rotation.x = .2; gunPistol.add(hand);
-  const fore = new THREE.Mesh(new THREE.BoxGeometry(.085, .085, .3), matSleeve);
-  fore.position.set(.02, -.11, .12); fore.rotation.x = .5; gunPistol.add(fore);
+  handPistol = new THREE.Mesh(new THREE.BoxGeometry(.07, .09, .12), matGlove);
+  handPistol.position.set(0, -.085, -.01); handPistol.rotation.x = .2; gunPistol.add(handPistol);
+  forePistol = new THREE.Mesh(new THREE.BoxGeometry(.085, .085, .3), matSleeve);
+  forePistol.position.set(.02, -.11, .12); forePistol.rotation.x = .5; gunPistol.add(forePistol);
   muzzle2 = new THREE.Object3D(); muzzle2.position.set(0, .01, -.29); gunPistol.add(muzzle2);
   muzzleFlash2 = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTex, color: 0xffd090, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
   muzzleFlash2.scale.set(.2, .2, 1); muzzleFlash2.visible = false;
@@ -1537,6 +1542,78 @@ function buildPistol() {
 
 const GUN_HIP = { x: .22, y: -.24, z: -.46 };
 const GUN_ADS = { x: 0, y: -.108, z: -.34 };
+
+/* —— CC0 枪模融合:Quaternius「Low Poly Animated Guns」(opengameart.org, 公有领域) ——
+   P90 → 几猫九式·改 / Pistol → 几猫短刃。
+   程序化枪模保留为加载失败兜底;加载成功后仅替换枪身网格,
+   枪口锚点 / 能量弹匣锚点 / 全息瞄具 / 弹药读数屏 / 双手全部重接到模型上,
+   后坐 / 摇摆 / ADS / 换弹动画逻辑零改动。 */
+const GUN_MODEL_BASE = '/images/jimao/';
+function prepModelMat(root) {
+  root.traverse(o => {
+    if (o.isMesh) {
+      o.castShadow = false; o.receiveShadow = false;
+      const ms = Array.isArray(o.material) ? o.material : [o.material];
+      ms.forEach(m => {
+        m.fog = false;
+        if (m.roughness !== undefined) { m.roughness = .55; m.metalness = .35; }
+      });
+    }
+  });
+}
+function clearBody(g) {
+  for (let i = g.children.length - 1; i >= 0; i--) {
+    const c = g.children[i];
+    if (c.userData && c.userData.jmBody) g.remove(c);
+  }
+}
+function dressRifle(gltf) {
+  clearBody(gun);
+  const model = gltf.scene;
+  prepModelMat(model);
+  /* 参数由顶点投影标定得出:bulk 屏幕中位 (1064,623),枪口深度 .78,膛线高 .108 与全息瞄具线重合 */
+  model.scale.setScalar(.05);
+  model.rotation.y = Math.PI;              // 枪口指向 -Z
+  model.position.set(.028, .126, .012);
+  gun.add(model);
+  gun.userData.jmModel = model;
+  muzzle.position.set(0, .108, -.23);      // 枪口锚点 → P90 枪口
+  muzzleLight.position.set(0, .13, -.16);
+  magAnchor.position.set(0, .21, .14);     // 能量弹匣 → P90 顶部弹匣位
+  magAnchor.rotation.x = -1.5;
+  magAnchor.scale.setScalar(.72);
+  handR.position.set(.01, -.01, .1); handR.rotation.set(.15, 0, 0);   // 右手握中后段
+  foreR.position.set(.03, -.05, .16); foreR.rotation.set(.5, 0, 0);
+  handL.position.set(0, -.005, -.12); handL.rotation.set(0, .1, 0);   // 左手托中前段
+  foreL.position.set(-.04, -.05, -.18); foreL.rotation.set(.45, -.15, .1);
+  panel.position.set(-.05, .11, 0);        // 弹药读数屏贴左侧
+  panel.rotation.y = -Math.PI / 2;
+  reticleMesh.position.set(0, .108, -.06); // 瞄具高度 = 膛线 .108,ADS 居中
+}
+function dressPistol(gltf) {
+  clearBody(gunPistol);
+  const model = gltf.scene;
+  prepModelMat(model);
+  /* 参数由顶点投影标定得出:bulk 屏幕中位 (1007,598),枪口深度 .68 */
+  model.scale.setScalar(.042);
+  model.rotation.y = -Math.PI / 2;         // X 长轴 → -Z
+  model.position.set(.184, -.01, -.058);
+  gunPistol.add(model);
+  gunPistol.userData.jmModel = model;
+  muzzle2.position.set(0, .07, -.18);      // 枪口锚点移到模型枪口
+  handPistol.position.set(0, -.02, .05);   // 手握握把
+  forePistol.position.set(.03, -.06, .12);
+}
+function loadGunModels() {
+  const loader = new GLTFLoader();
+  const fail = w => e => console.warn('[jimao] ' + w + '模型加载失败,保留程序化枪模', e);
+  loader.load(GUN_MODEL_BASE + 'jm-rifle.glb',
+    g => { try { dressRifle(g); } catch (e) { console.warn('[jimao] 步枪融合失败,保留程序化枪模', e); } },
+    undefined, fail('步枪'));
+  loader.load(GUN_MODEL_BASE + 'jm-pistol.glb',
+    g => { try { dressPistol(g); } catch (e) { console.warn('[jimao] 手枪融合失败,保留程序化枪模', e); } },
+    undefined, fail('手枪'));
+}
 
 function shoot() {
   if (reloading || player.dead) return;
@@ -1563,6 +1640,7 @@ function shoot() {
   _v1.normalize();
   _v2.set(camera.position.x, camera.position.y - .02, camera.position.z);
   raycaster.set(_v2, _v1);
+  const hits = raycaster.intersectObjects([worldGroup, enemyRoot], true);
   const mz = curWeapon === 'rifle' ? muzzle : muzzle2;
   mz.getWorldPosition(_v3);
   let tracerEnd = null;
@@ -1786,6 +1864,24 @@ function updateGun(dt) {
     magMesh.visible = mVis;
     reticleMesh.material.opacity = adsT * .95;
   } else if (reticleMesh) reticleMesh.material.opacity = 0;
+  // CC0 枪模:ADS 时枪体下沉 + 略缩 + 前推,避让全息瞄具线与近裁剪面
+  // (P90 弹匣舱在膛线上方,不避让会糊住准星;程序化枪模无此属性,自动跳过)
+  const jmModel = g.userData.jmModel;
+  if (jmModel) {
+    if (isRifle) {
+      const sink = adsT * .17, pull = adsT * .13, shr = 1 - adsT * .15;
+      jmModel.position.set(.028, .126 - sink, .012 - pull);
+      jmModel.scale.setScalar(.05 * shr);
+      // 能量弹匣锚点跟随枪体,否则 ADS 时会脱节飞到屏幕顶上
+      if (magAnchor) {
+        magAnchor.position.set(0, .21 - sink, .14 - pull);
+        magAnchor.scale.setScalar(.72 * shr);
+      }
+    } else {
+      jmModel.position.set(.184, -.01 - adsT * .09, -.058 - adsT * .06);
+      jmModel.scale.setScalar(.042 * (1 - adsT * .12));
+    }
+  }
   // 准星
   const xh = 7 + spreadVis * 240;
   crossEl.style.setProperty('--xh', xh.toFixed(1) + 'px');
@@ -1963,6 +2059,178 @@ function updateCompass() {
   }
 }
 
+/* 左侧任务导航:常驻轨 + Tab 展开面板 */
+const MISSIONS = [
+  { short: '堆场中继', name: '切断 · 堆场中继', desc: '「绫」在集装箱堆场架起第一台中继。贴着货箱走,切断它,泊区防御网撕开第一道口子。' },
+  { short: '仓库中继', name: '切断 · 仓库中继', desc: '第二台藏在仓库货架深处。「锈锚」的巡逻队会闻枪声而来——脚步要轻,枪法要快。' },
+  { short: '码头中继', name: '切断 · 码头中继', desc: '最后一台在码头泊位旁。切断它,撤离艇的引擎就能点火。' },
+  { short: '登船撤离', name: '登船撤离', desc: '三处中继全部离线。赶在 05:42 封港前登上四号泊位的撤离艇——别回头。' },
+];
+let navDots = [], navItems = [], navStateKey = '';
+function buildNav() {
+  const rail = $('jm-nav-rail'), list = $('jm-nav-list');
+  MISSIONS.forEach((m, i) => {
+    const dot = document.createElement('i');
+    dot.className = 'jm-nav-dot';
+    dot.innerHTML = `<b>${String(i + 1).padStart(2, '0')}</b><span class="jm-nav-tag">${m.short}</span>`;
+    rail.appendChild(dot); navDots.push(dot);
+    const li = document.createElement('li');
+    li.innerHTML = `<i class="jm-nav-idx">${String(i + 1).padStart(2, '0')}</i><div class="jm-nav-body"><b class="jm-nav-name">${m.name}</b><p class="jm-nav-desc">${m.desc}</p></div><em class="jm-nav-st"></em>`;
+    list.appendChild(li); navItems.push(li);
+  });
+  updateNav();
+}
+function updateNav() {
+  // 状态指纹:三个中继 + 撤离阶段,无变化时跳过 DOM 写入
+  const key = relays.map(r => r.done ? 1 : 0).join('') + (game.extract ? 1 : 0) + '|' + phase.cur;
+  if (key === navStateKey) return;
+  navStateKey = key;
+  const firstUndone = relays.findIndex(r => !r.done);
+  let doneCnt = 0;
+  navDots.forEach((dot, i) => {
+    const li = navItems[i];
+    let state;
+    if (i < 3) {
+      if (relays[i].done) { state = 'done'; doneCnt++; }
+      else state = (i === firstUndone && !game.extract) ? 'cur' : 'todo';
+    } else {
+      state = game.extract ? 'cur' : 'lock';
+    }
+    dot.className = 'jm-nav-dot ' + state;
+    li.className = state;
+    li.querySelector('.jm-nav-st').textContent =
+      state === 'done' ? '已完成' : state === 'cur' ? '进行中' : state === 'lock' ? '未解锁' : '待执行';
+  });
+  $('jm-nav-progress').textContent = `进度 ${doneCnt} / ${MISSIONS.length}`;
+  const curIdx = game.extract ? 3 : (firstUndone < 0 ? 3 : firstUndone);
+  $('jm-nav-cur').textContent = '当前 ▸ ' + MISSIONS[curIdx].name;
+}
+
+/* M 键港区地图:启动时正交俯视烘焙 worldGroup 底图,打开时叠加实时标记 */
+let mapOpen = false, mapBake = null, mapProj = null;
+function bakeMap() {
+  const W = 640, H = 470;
+  const sea = (typeof seaMesh !== 'undefined' && seaMesh) ? seaMesh : null;
+  try {
+    const ren = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    ren.setSize(W, H);
+    ren.setClearColor(0x0a0f16);
+    const sc = new THREE.Scene();
+    sc.add(worldGroup); // 临时借用:渲染后归位主场景
+    sc.add(new THREE.AmbientLight(0xbfd4e6, 1.6));
+    const dl = new THREE.DirectionalLight(0xffffff, 2.4); dl.position.set(30, 80, 20); sc.add(dl);
+    if (sea) sea.visible = false; // 先藏水面再取景:包围盒只含可见码头区,保证地图居中
+    const box = new THREE.Box3().setFromObject(worldGroup);
+    const cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
+    const half = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) / 2 + 5;
+    const cam = new THREE.OrthographicCamera(-half, half, half * H / W, -half * H / W, 1, 260);
+    cam.position.set(cx, 120, cz);
+    cam.up.set(0, 0, -1); // 北(-Z)朝上,与罗盘一致
+    cam.lookAt(cx, 0, cz);
+    ren.render(sc, cam);
+    if (sea) sea.visible = true;
+    const img = new Image();
+    img.onload = () => { mapBake = img; };
+    img.src = ren.domElement.toDataURL('image/png');
+    mapProj = { cx, cz, half, W, H };
+    ren.dispose();
+    scene.add(worldGroup);
+  } catch (e) {
+    console.warn('[jimao] 地图烘焙失败,地图仅显示标记层', e);
+    try { scene.add(worldGroup); } catch (_) { /* 已在主场景 */ }
+    if (sea) sea.visible = true;
+    mapProj = { cx: 0, cz: -7, half: 122, W, H };
+  }
+}
+function toggleMap(force) {
+  const want = force !== undefined ? force : !mapOpen;
+  if (want === mapOpen) return;
+  mapOpen = want;
+  $('jm-map').hidden = !mapOpen;
+  if (mapOpen) { AudioFX.ui(); drawMapMarkers(); }
+}
+function drawMapMarkers() {
+  const cv = $('jm-map-canvas');
+  if (!cv || !mapProj) return;
+  const ctx = cv.getContext('2d');
+  const { cx, cz, half, W, H } = mapProj;
+  const s = W / (2 * half);
+  const px = x => (x - cx) * s + W / 2;
+  const py = z => (z - cz) * s + H / 2;
+  ctx.clearRect(0, 0, W, H);
+  if (mapBake) ctx.drawImage(mapBake, 0, 0, W, H);
+  else { ctx.fillStyle = '#0d141d'; ctx.fillRect(0, 0, W, H); }
+  // 撤离点(绿方块;撤离阶段脉冲)
+  const extPulse = game.extract ? 3 + Math.sin(nowSec * 5) * 2 : 0;
+  ctx.save();
+  ctx.translate(px(EXTRACT.x), py(EXTRACT.z));
+  ctx.rotate(Math.PI / 4);
+  ctx.fillStyle = 'rgba(82,224,154,.3)';
+  ctx.strokeStyle = '#52e09a';
+  ctx.lineWidth = 1.5;
+  const es = 7 + extPulse;
+  ctx.fillRect(-es / 2, -es / 2, es, es);
+  ctx.strokeRect(-es / 2, -es / 2, es, es);
+  ctx.restore();
+  ctx.fillStyle = '#8fe9bd';
+  ctx.font = '10px Consolas, monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('四号泊位', px(EXTRACT.x), py(EXTRACT.z) - 12);
+  // 中继(青菱形,已切断绿色)
+  relays.forEach(r => {
+    ctx.save();
+    ctx.translate(px(r.x), py(r.z));
+    ctx.rotate(Math.PI / 4);
+    ctx.fillStyle = r.done ? 'rgba(82,224,154,.4)' : 'rgba(89,215,255,.35)';
+    ctx.strokeStyle = r.done ? '#52e09a' : '#59d7ff';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(-5, -5, 10, 10);
+    ctx.strokeRect(-5, -5, 10, 10);
+    ctx.restore();
+    if (!r.done) {
+      ctx.fillStyle = '#7fdcff';
+      ctx.fillText(r.label.slice(0, 2), px(r.x), py(r.z) + 16);
+    }
+  });
+  // 50m 内敌人(红点雷达)
+  for (const e of enemies) {
+    if (e.dead) continue;
+    const d = Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z);
+    if (d > 50) continue;
+    ctx.beginPath();
+    ctx.arc(px(e.pos.x), py(e.pos.z), 3.2, 0, 6.3);
+    ctx.fillStyle = '#ff5a52';
+    ctx.shadowColor = 'rgba(255,90,82,.9)';
+    ctx.shadowBlur = 6;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+  // 玩家:视野扇形 + 白色箭头
+  const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+  const ang = Math.atan2(fz, fx);
+  ctx.save();
+  ctx.translate(px(player.pos.x), py(player.pos.z));
+  ctx.rotate(ang);
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.arc(0, 0, 44, -.55, .55);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(255,255,255,.12)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(9, 0);
+  ctx.lineTo(-6, 5.5);
+  ctx.lineTo(-3, 0);
+  ctx.lineTo(-6, -5.5);
+  ctx.closePath();
+  ctx.fillStyle = '#f2f5f8';
+  ctx.strokeStyle = 'rgba(89,215,255,.9)';
+  ctx.lineWidth = 1;
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
 /* 互动:切断中继 */
 function updateInteract(dt) {
   const prompt = $('jm-prompt');
@@ -2050,7 +2318,7 @@ function update(dt) {
   safe('enemies', () => { for (const e of enemies) e.update(dt); });
   safe('fx', () => { updateEffects(dt); updateDecals(dt); updateRain(dt); });
   safe('interact', () => updateInteract(dt));
-  safe('ui', () => { updateSub(dt); updateTip(dt); updateCompass(); });
+  safe('ui', () => { updateSub(dt); updateTip(dt); updateCompass(); updateNav(); if (mapOpen) drawMapMarkers(); });
   // 灯光呼吸 / 火焰 / 信标
   const t = game.elapsed;
   for (let i = 0; i < fireFlames.length; i++) {
@@ -2108,7 +2376,10 @@ function bindInput() {
       if (e.code === 'ArrowDown') { e.preventDefault(); kbDown = true; }
       if (e.code === 'KeyQ' || e.code === 'Digit2') switchWeapon(curWeapon === 'rifle' ? 'pistol' : 'rifle');
       if (e.code === 'Digit1') switchWeapon('rifle');
-      if (e.code === 'Escape' && !IS_TOUCH && !document.pointerLockElement) pauseGame();
+      if (e.code === 'KeyM') toggleMap();
+      if (e.code === 'Escape' && mapOpen) toggleMap(false);
+      else if (e.code === 'Escape' && !IS_TOUCH && !document.pointerLockElement) pauseGame();
+      if (e.code === 'Tab') { e.preventDefault(); $('jm-nav-panel').classList.add('jm-open'); }
     }
     if (e.code === 'Escape' && phase.cur === 'paused') resumeGame();
   });
@@ -2118,6 +2389,7 @@ function bindInput() {
     if (e.code === 'ArrowRight') kbRight = false;
     if (e.code === 'ArrowUp') kbUp = false;
     if (e.code === 'ArrowDown') kbDown = false;
+    if (e.code === 'Tab') $('jm-nav-panel').classList.remove('jm-open');
   });
 
   stage.addEventListener('contextmenu', e => e.preventDefault());
@@ -2144,7 +2416,9 @@ function bindInput() {
     if (e.button === 2) adsHold = false;
   });
   document.addEventListener('pointerlockchange', () => {
-    if (!document.pointerLockElement && phase.cur === 'playing' && !IS_TOUCH) pauseGame();
+    if (document.pointerLockElement) lockEverWorked = true;
+    // 从未锁定成功过(降级模式)时,锁定状态抖动不应触发暂停
+    if (!document.pointerLockElement && phase.cur === 'playing' && !IS_TOUCH && !noLockMode) pauseGame();
   });
   renderer.domElement.addEventListener('click', () => {
     if (phase.cur === 'playing' && !document.pointerLockElement && performance.now() >= touchGuardUntil) lockPointer();
@@ -2230,16 +2504,18 @@ function bindInput() {
     });
   }
 }
+let lockEverWorked = false; // 本次会话指针锁定是否成功过(ESC 冷却期内的重锁失败不该永久降级)
 function lockPointer() {
   try {
     const p = renderer.domElement.requestPointerLock();
     if (p && p.catch) p.catch(() => {
+      if (lockEverWorked) return; // 锁定功能正常,只是处于浏览器 ESC 冷却期:下次点击会重试
       noLockMode = true;
       if (phase.cur === 'playing') showTip('当前环境不支持锁定鼠标:按住右键拖动转视角,左键开火', 5);
     });
     // 兜底:某些环境请求静默挂起(既不锁定也不报错),800ms 后仍无锁定即降级
     setTimeout(() => {
-      if (phase.cur === 'playing' && !document.pointerLockElement && !noLockMode) {
+      if (phase.cur === 'playing' && !document.pointerLockElement && !noLockMode && !lockEverWorked) {
         noLockMode = true;
         showTip('当前环境不支持锁定鼠标:按住右键拖动转视角,左键开火', 5);
       }
@@ -2247,6 +2523,7 @@ function lockPointer() {
   } catch (e) { noLockMode = true; }
 }
 document.addEventListener('pointerlockerror', () => {
+  if (lockEverWorked) return; // 同上:冷却期瞬时失败不永久降级
   noLockMode = true;
   if (phase.cur === 'playing') showTip('当前环境不支持锁定鼠标:按住右键拖动转视角,左键开火', 5);
 });
@@ -2259,6 +2536,10 @@ function setPhase(p) {
   stage.classList.toggle('jm-playing', p === 'playing');
   stage.scrollTop = 0; stage.scrollLeft = 0; // 防御:内部滚动容器归零
   stage.classList.toggle('jm-menu-open', p === 'menu' || p === 'loading');
+  if (p !== 'playing') {
+    const np = $('jm-nav-panel'); if (np) np.classList.remove('jm-open'); // 换阶段收起任务面板
+    if (mapOpen) toggleMap(false); // 换阶段关闭地图
+  }
   if (gun) gun.visible = (p === 'playing' || p === 'paused') && curWeapon === 'rifle';
   if (gunPistol) gunPistol.visible = (p === 'playing' || p === 'paused') && curWeapon === 'pistol';
 }
@@ -2282,6 +2563,8 @@ function resetGame() {
   game.mag = 30; game.reserve = 150;
   game.kills = 0; game.shots = 0; game.hits = 0;
   game.relaysDone = 0; game.extract = false; game.firstContact = false;
+  navStateKey = ''; if (navDots.length) updateNav(); // 重置左侧任务导航
+  if (mapOpen) toggleMap(false);
   game.introFired = [false, false, false, false];
   game.warn60 = false; game.tipReload = false;
   player.pos.set(-66, 0, 54); player.vy = 0; player.grounded = true;
@@ -2555,7 +2838,8 @@ async function boot() {
     buildRelays(); buildBeacon(); setLoading(76, '正在部署三处中继');
     buildEnemies(); setLoading(84, '正在安排巡逻兵摸鱼');
     buildGun(); buildPistol(); buildEffects(); buildDecals(); buildRain(); setLoading(92, '正在给弹匣压入子弹');
-    buildCompass(); bindUI(); bindInput(); applyQuality(); setLoading(98, '正在校准全息瞄具');
+    loadGunModels(); // 异步融合 CC0 枪模;失败或未加载完成时程序化枪模兜底
+    buildCompass(); buildNav(); bindUI(); bindInput(); applyQuality(); bakeMap(); setLoading(98, '正在校准全息瞄具');
     setLoading(100, '行动准备完毕');
     const wait = Math.max(0, 1400 - (performance.now() - t0));
     await new Promise(r => setTimeout(r, wait + 30));
@@ -2583,6 +2867,7 @@ boot().catch(err => {
 /* 供自动化测试与调参使用 */
 window.__jm = {
   game, player, enemies, relays, keys, shoot, startReload, settings, EXTRACT, decals,
+  gun: () => gun, pistol: () => gunPistol,
   setADS(on) { adsHold = !!on; },
   tick(dt = .016) { update(dt); updateReflector(); renderer.render(scene, camera); },
   probe(nx, ny) {

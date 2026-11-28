@@ -63,7 +63,7 @@ body { overflow: hidden; background: #0b0d12 !important; }
   contain: none !important;
 }
 .jm-stage.jm-playing { cursor: none; }
-.jm-stage canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; display: block; }
+.jm-canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; display: block; }
 
 .jm-stage.jm-playing .jm-back, .jm-stage.jm-playing .jm-badge { display: none; }
 /* 菜单态:背景景深模糊(仿 Saltline attract mode) */
@@ -383,3 +383,62 @@ body { overflow: hidden; background: #0b0d12 !important; }
   .jm-obj-ext .jm-obj-dot, .jm-ammo-num b.jm-ammo-low { animation: none; }
   .jm-menu.jm-exit .jm-menu-title { animation: none; }
 }
+
+/* ============ 左侧任务导航(常驻轨 + Tab 展开面板) ============ */
+.jm-nav { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); z-index: 5; pointer-events: none; }
+.jm-nav-rail { display: flex; flex-direction: column; align-items: center; gap: 30px; position: relative; padding: 6px 0; }
+.jm-nav-rail::before { content: ''; position: absolute; top: 14px; bottom: 14px; left: 50%; width: 1.5px; margin-left: -.75px;
+  background: linear-gradient(180deg, rgba(89,215,255,.5), rgba(140,170,200,.25)); }
+.jm-nav-dot { position: relative; z-index: 1; width: 11px; height: 11px; transform: rotate(45deg);
+  border: 1.5px solid rgba(180,200,220,.55); background: rgba(8,12,18,.6); transition: border-color .3s, background .3s, box-shadow .3s; }
+.jm-nav-dot b { position: absolute; top: -18px; left: -10px; transform: rotate(-45deg); font-size: 9px;
+  color: rgba(190,210,228,.55); font-weight: 600; letter-spacing: 1px; }
+.jm-nav-dot .jm-nav-tag { position: absolute; left: 18px; top: -3px; transform: rotate(-45deg); transform-origin: left center;
+  font-size: 10px; font-style: normal; color: #59d7ff; white-space: nowrap; letter-spacing: 1px;
+  text-shadow: 0 0 6px rgba(89,215,255,.65); display: none; }
+.jm-nav-dot.cur { border-color: #59d7ff; background: rgba(89,215,255,.4); box-shadow: 0 0 9px rgba(89,215,255,.85); animation: jm-nav-pulse 1.5s infinite; }
+.jm-nav-dot.cur .jm-nav-tag { display: block; }
+.jm-nav-dot.done { border-color: #52e09a; background: rgba(82,224,154,.45); }
+.jm-nav-dot.done b { color: rgba(82,224,154,.75); }
+.jm-nav-dot.lock { opacity: .32; }
+@keyframes jm-nav-pulse { 0%, 100% { box-shadow: 0 0 7px rgba(89,215,255,.75); } 50% { box-shadow: 0 0 16px rgba(89,215,255,1); } }
+
+.jm-nav-panel { position: absolute; left: -6px; top: 50%; width: 252px; padding: 12px 14px 11px;
+  background: rgba(6,10,16,.9); border: 1px solid rgba(89,215,255,.35); border-left: 3px solid #59d7ff;
+  box-shadow: 0 0 24px rgba(0,0,0,.5), inset 0 0 18px rgba(89,215,255,.05);
+  transform: translate(-118%, -50%); transition: transform .22s ease-out; backdrop-filter: blur(6px); }
+.jm-nav-panel.jm-open { transform: translate(0, -50%); }
+.jm-nav-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px;
+  color: #dfe5ea; letter-spacing: 2px; }
+.jm-nav-head b { font-weight: 700; }
+#jm-nav-progress { color: #59d7ff; font-size: 11px; letter-spacing: 1px; }
+.jm-nav-cur { margin-top: 7px; padding: 5px 8px; font-size: 11px; color: #59d7ff; letter-spacing: 1px;
+  background: rgba(89,215,255,.09); border-left: 2px solid #59d7ff; }
+.jm-nav-list { list-style: none; margin: 9px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.jm-nav-list li { display: flex; gap: 9px; align-items: flex-start; opacity: .5; transition: opacity .3s; }
+.jm-nav-list li.cur { opacity: 1; }
+.jm-nav-list li.done { opacity: .78; }
+.jm-nav-idx { flex: 0 0 auto; font-size: 10px; font-style: normal; font-weight: 700; color: #59d7ff;
+  padding-top: 1px; letter-spacing: 1px; }
+.jm-nav-list li.done .jm-nav-idx { color: #52e09a; }
+.jm-nav-name { display: block; font-size: 12px; color: #e8ecf0; letter-spacing: .5px; }
+.jm-nav-list li.done .jm-nav-name { color: #9dc4ad; text-decoration: line-through; text-decoration-color: rgba(82,224,154,.6); }
+.jm-nav-desc { margin: 2px 0 0; font-size: 10px; color: #93a6ba; line-height: 1.55; }
+.jm-nav-st { margin-left: auto; flex: 0 0 auto; font-size: 10px; font-style: normal; color: #8fa0b2; padding-top: 1px; }
+.jm-nav-list li.cur .jm-nav-st { color: #59d7ff; }
+.jm-nav-list li.done .jm-nav-st { color: #52e09a; }
+.jm-nav-hint { margin: 10px 0 0; font-size: 9px; color: #75859a; letter-spacing: 1px; }
+
+/* ============ M 键港区地图 ============ */
+.jm-panel-map { width: auto; max-width: 92vw; }
+.jm-panel-map canvas { display: block; width: min(640px, 82vw, 106vh); height: auto; max-width: none; margin: 12px auto 0; border: 1px solid rgba(89,215,255,.35);
+  background: #0a0f16; box-shadow: inset 0 0 30px rgba(0,0,0,.55); image-rendering: auto; }
+.jm-panel-map .jm-panel-sub { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+.jm-lg-dot { display: inline-block; width: 9px; height: 9px; margin-right: 5px; transform: rotate(45deg); vertical-align: -1px; }
+.jm-lg-relay { border: 1.5px solid #59d7ff; background: rgba(89,215,255,.3); box-shadow: 0 0 6px rgba(89,215,255,.7); }
+.jm-lg-done { border: 1.5px solid #52e09a; background: rgba(82,224,154,.4); }
+.jm-lg-ext { border: 1.5px solid #52e09a; background: rgba(82,224,154,.25); border-radius: 2px; }
+.jm-lg-self { border: 1.5px solid #f2f5f8; background: rgba(255,255,255,.85); }
+.jm-lg-enemy { border-radius: 50%; background: #ff5a52; box-shadow: 0 0 6px rgba(255,90,82,.8); transform: none; }
+.jm-panel-map { padding: 6px; width: auto; }
+.jm-panel-map canvas { margin: 0 auto; }

@@ -40,6 +40,12 @@ async function runTask(name, steps) {
   (async () => {
     try {
       for (const step of steps) {
+        // JS 步骤:fn 为异步函数,log 用于往任务日志追加内容
+        if (step.fn) {
+          pushLog(`$ ${step.label || '(js step)'}`);
+          await step.fn(pushLog);
+          continue;
+        }
         pushLog(`$ ${step.cmd}`);
         const { err, stdout, stderr } = await sh(step.cmd);
         if (stdout.trim()) pushLog(stdout.trim());
@@ -75,6 +81,28 @@ async function publish(message) {
     // 无改动时 commit 返回非零退出码属正常
     { cmd: `git commit -m "${msg}"`, ignoreExitCode: true },
     { cmd: 'git push' },
+    // push 后 CI 会新建部署;先删最旧的,把 Deployment Storage 总量压在保留数内。
+    // 未配置 Token 或清理失败都只记日志,不影响发布结果。
+    { label: '清理 Cloudflare 历史部署', fn: async log => {
+        const cfdeploy = require('./cfdeploy');
+        try {
+          const r = await cfdeploy.cleanup({});
+          log(`✔ 已删除 ${r.deleted} 个历史部署,现存 ${r.kept} 个(保留最近 ${r.keptList.length} 个)`);
+          if (r.failed.length) log('⚠ 未能删除: ' + r.failed.join('; '));
+        } catch (e) {
+          log(`(跳过清理: ${e.message})`);
+        }
+      } },
+    { label: '清理 Vercel 历史部署', fn: async log => {
+        const verceldeploy = require('./verceldeploy');
+        try {
+          const r = await verceldeploy.cleanup({});
+          log(`✔ 已删除 ${r.deleted} 个历史部署,现存 ${r.kept} 个(保留最近 ${r.keptList.length} 个;用量数字 24h 后才回落)`);
+          if (r.failed.length) log('⚠ 未能删除: ' + r.failed.join('; '));
+        } catch (e) {
+          log(`(跳过清理: ${e.message})`);
+        }
+      } },
   ]);
 }
 

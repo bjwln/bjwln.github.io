@@ -7,7 +7,7 @@ comment: false
 description: 浏览器第一人称射击——雨没停,天没亮。五分钟内切断堆场、仓库、码头三处中继,登船撤离
 ---
 
-<link rel="stylesheet" href="/css/jimao.css?v=20261118v">
+<link rel="stylesheet" href="/css/jimao.css?v=20261128e">
 
 <div class="jimao-wrap">
 
@@ -39,6 +39,15 @@ description: 浏览器第一人称射击——雨没停,天没亮。五分钟内
 <div class="jm-obj" id="jm-obj-1"><i class="jm-obj-dot"></i><span>切断 · 仓库中继</span><b class="jm-obj-dist" id="jm-obj-dist-1"></b></div>
 <div class="jm-obj" id="jm-obj-2"><i class="jm-obj-dot"></i><span>切断 · 码头中继</span><b class="jm-obj-dist" id="jm-obj-dist-2"></b></div>
 <div class="jm-obj jm-obj-ext" id="jm-obj-ext" hidden><i class="jm-obj-dot"></i><span>前往四号泊位 · 登船撤离</span></div>
+</div>
+<div class="jm-nav" id="jm-nav" aria-hidden="true">
+<div class="jm-nav-rail" id="jm-nav-rail"></div>
+<div class="jm-nav-panel" id="jm-nav-panel">
+<div class="jm-nav-head"><b>任务导航 · B4</b><span id="jm-nav-progress"></span></div>
+<div class="jm-nav-cur" id="jm-nav-cur"></div>
+<ol class="jm-nav-list" id="jm-nav-list"></ol>
+<p class="jm-nav-hint">按住 TAB 查看 · 松开收起</p>
+</div>
 </div>
 <div class="jm-health" id="jm-health"><div class="jm-health-bar"><div class="jm-health-fill" id="jm-health-fill"></div></div><span class="jm-health-num" id="jm-health-num">100</span></div>
 <div class="jm-ammo"><div class="jm-ammo-num"><b id="jm-ammo-mag">30</b><span>/ <i id="jm-ammo-res">150</i></span></div><div class="jm-ammo-warn" id="jm-ammo-warn" hidden>弹药不足</div><div class="jm-ammo-name" id="jm-ammo-name">几猫九式·改</div></div>
@@ -92,6 +101,7 @@ description: 浏览器第一人称射击——雨没停,天没亮。五分钟内
 <span><b>W A S D</b>移动</span><span><b>鼠标</b>视角</span><span><b>左键</b>开火</span><span><b>右键</b>瞄准</span>
 <span><b>R</b>换弹</span><span><b>E</b>互动 · 切断</span><span><b>SPACE</b>跳跃</span><span><b>SHIFT</b>冲刺</span>
 <span><b>C</b>蹲伏</span><span><b>ESC</b>暂停</span>
+<span><b>TAB</b>任务导航</span><span><b>M</b>港区地图</span>
 </div>
 <span class="jm-keys-touch">触屏:左手拇指移动 · 右手拇指转动视角 · 屏幕按钮开火</span>
 </div>
@@ -131,11 +141,17 @@ description: 浏览器第一人称射击——雨没停,天没亮。五分钟内
 </div>
 </div>
 
+<div id="jm-map" class="jm-overlay" hidden>
+<div class="jm-panel jm-panel-map">
+<canvas id="jm-map-canvas" width="640" height="470"></canvas>
+</div>
+</div>
+
 <div class="jm-webgl-err" id="jm-webgl-err" hidden>你的浏览器暂时不支持 WebGL,换一个现代浏览器再来执行这次行动吧。</div>
 </div>
 
-<p class="jimao-foot">灵感致敬小红书 @7Hui「几猫」网页 FPS 概念演示 · Three.js r152 · 贴图与音效全部由代码实时生成,无外部资源、无联网 · 键盘鼠标体验最佳,手机可用触屏操作</p>
+<p class="jimao-foot">灵感致敬小红书 @7Hui「几猫」网页 FPS 概念演示 · Three.js r152 · 枪械模型来自 Quaternius「Low Poly Animated Guns」(CC0 公有领域) · 贴图与音效仍由代码实时生成 · 本地运行无联网 · 键盘鼠标体验最佳,手机可用触屏操作</p>
 
 </div>
 
-<script type="module" src="/js/jimao.js?v=20261118y"></script>
+<script type="module" src="/js/jimao.js?v=20261128i"></script>

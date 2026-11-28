@@ -4,6 +4,8 @@ date: 2026-11-03 00:00:00
 research: Small-pro
 research_order: 1
 description: 使用统计学方法新加对比函数，并尝试进行提示词的优化来优化生成时间和生成所使用的token
+cover: cover.jpg
+cover_fit: contain
 ---
 
  [原文.pdf](Prompt优化\CVPR26_VideoHV_hypothesis_verification.pdf) 
