@@ -106,11 +106,11 @@ plans:
         track: methods
         summary: Coordination Mechanism Design
         link: Coordination Mechanism Design
-        label: Prompt优化
+        label: Coordination Mechanism Design
         order: 1
       - date: 2026-11-14
         title: 安全性函数
-        track: methods
+        track: system
         summary: 程序输出相关函数和结果
         link: Outputs
         label: Outputs
@@ -120,13 +120,13 @@ plans:
         track: research
         summary: 添加RAG功能
         link: RAG构建，精神诊断的检索增强多智能体
-        label: RAG构建
+        label: RAG参考论文
         order: 3
       - date: 2026-11-26
         title: Add_RAG
         track: system
         summary: 添加RAG功能
-        link: Add_RAG
-        label: ''
+        link: Add RAG
+        label: 添加RAG功能
         order: 4
     unlimited: true

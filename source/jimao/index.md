@@ -7,7 +7,7 @@ comment: false
 description: 浏览器第一人称射击——雨没停,天没亮。五分钟内切断堆场、仓库、码头三处中继,登船撤离
 ---
 
-<link rel="stylesheet" href="/css/jimao.css?v=20261128e">
+<link rel="stylesheet" href="/css/jimao.css?v=20261130a">
 
 <div class="jimao-wrap">
 
@@ -85,7 +85,7 @@ description: 浏览器第一人称射击——雨没停,天没亮。五分钟内
 <div class="jm-menu-meta"><b>B4</b><span>几猫突击小队 · 几猫港区 · 四号泊位</span><b class="jm-menu-clock">05:42</b></div>
 <h1 class="jm-menu-title">几 猫</h1>
 <div class="jm-menu-tag">3A大作</div>
-<p class="jm-menu-brief">港区主控 AI「绫」凌晨倒戈,泊区防御网反转。切断堆场、仓库、码头三处中继,赶在 05:42 封港前登上撤离艇。</p>
+<p class="jm-menu-brief">港区主控 AI「绫」凌晨倒戈,泊区防御网反转。切断堆场、仓库、码头三处中继,赶在 05:42 封港前登上撤离艇。锈犬巡地,夜鸥巡天——每断一处中继,增援都会循声而来。</p>
 <div class="jm-menu-best" id="jm-menu-best" hidden></div>
 <div class="jm-menu-btns">
 <button class="jm-btn jm-btn-primary" id="jm-btn-start" type="button">开始行动</button>
@@ -93,7 +93,7 @@ description: 浏览器第一人称射击——雨没停,天没亮。五分钟内
 <button class="jm-btn" id="jm-btn-about" type="button">项目介绍</button>
 <button class="jm-btn" id="jm-btn-settings" type="button">设置</button>
 </div>
-<div class="jm-menu-ver">v1.1.0 · 本地单机 · 贴图与音效全部由代码实时生成,无需下载 · 开发体验版</div>
+<div class="jm-menu-ver">v1.2.0 · 本地单机 · 贴图与音效全部由代码实时生成,无需下载 · Saltline 概念逆向融合版</div>
 </div>
 <div class="jm-menu-keys">
 <div class="jm-keys-title">操作说明 · CONTROLS</div>
@@ -150,8 +150,8 @@ description: 浏览器第一人称射击——雨没停,天没亮。五分钟内
 <div class="jm-webgl-err" id="jm-webgl-err" hidden>你的浏览器暂时不支持 WebGL,换一个现代浏览器再来执行这次行动吧。</div>
 </div>
 
-<p class="jimao-foot">灵感致敬小红书 @7Hui「几猫」网页 FPS 概念演示 · Three.js r152 · 枪械模型来自 Quaternius「Low Poly Animated Guns」(CC0 公有领域) · 贴图与音效仍由代码实时生成 · 本地运行无联网 · 键盘鼠标体验最佳,手机可用触屏操作</p>
+<p class="jimao-foot">灵感致敬小红书 @7Hui「几猫」网页 FPS 概念演示 · 波次增援/方向弧/评级等机制逆向自公开概念演示 Saltline · Three.js r152 · 枪械模型来自 Quaternius「Low Poly Animated Guns」(CC0 公有领域) · 贴图与音效仍由代码实时生成 · 本地运行无联网 · 键盘鼠标体验最佳,手机可用触屏操作</p>
 
 </div>
 
-<script type="module" src="/js/jimao.js?v=20261128i"></script>
+<script type="module" src="/js/jimao.js?v=20261130l"></script>

@@ -25,7 +25,7 @@ const game = {
   hp: 100, lastHurt: -99,
   mag: 30, reserve: 150,
   kills: 0, shots: 0, hits: 0,
-  relaysDone: 0, extract: false, firstContact: false,
+  relaysDone: 0, extract: false, firstContact: false, lowSaid: false,
   introFired: [false, false, false, false], warn60: false, tipReload: false,
 };
 const DIFFS = {
@@ -108,6 +108,38 @@ const AudioFX = (() => {
       noise({ f: clamp(2400 - d * 30, 500, 2400), type: 'lowpass', peak: .5 * k, dec: .12 });
       tone({ f: 100, f2: 40, dur: .1, type: 'triangle', peak: .3 * k });
     },
+    dog() { // 锈犬吠:两声短促电犬叫
+      tone({ f: 190, f2: 95, dur: .12, type: 'sawtooth', peak: .2 });
+      noise({ f: 520, type: 'lowpass', peak: .16, dec: .09, when: .02 });
+      tone({ f: 165, f2: 72, dur: .1, type: 'sawtooth', peak: .16, when: .15 });
+    },
+    gull() { // 夜鸥鸣:高频下俯啁啾
+      tone({ f: 1500, f2: 720, dur: .22, type: 'sawtooth', peak: .09 });
+      tone({ f: 1850, f2: 950, dur: .18, type: 'sawtooth', peak: .06, when: .06 });
+    },
+    bite() { // 咬合:闷击
+      noise({ f: 240, type: 'lowpass', peak: .5, dec: .1 });
+      tone({ f: 70, f2: 40, dur: .12, type: 'triangle', peak: .35 });
+    },
+    tele() { // Saltline telegraph:开火前 0.5s 的预警提示音
+      tone({ f: 1180, dur: .07, type: 'square', peak: .09 });
+      tone({ f: 1180, dur: .07, type: 'square', peak: .09, when: .12 });
+    },
+    boom() { // 夜鸥坠机爆炸
+      noise({ f: 90, type: 'lowpass', peak: .8, dec: .5 });
+      noise({ f: 1200, type: 'bandpass', q: .7, peak: .45, dec: .22, when: .01 });
+      tone({ f: 80, f2: 30, dur: .5, type: 'triangle', peak: .45 });
+    },
+    bang() { // 远处集装箱被撞的金属闷响(Saltline ambient container_bang)
+      noise({ f: 300, type: 'bandpass', q: 2.4, peak: .2, dec: .3 });
+      tone({ f: 170, f2: 70, dur: .4, type: 'triangle', peak: .16 });
+      noise({ f: 900, type: 'bandpass', q: 3, peak: .09, dec: .5, when: .04 });
+    },
+    thunderAt(delay = 0) { // Saltline thunder:滚雷,声音比光晚到
+      noise({ f: 110, type: 'lowpass', peak: .45, dec: 1.6, when: delay, dur: 2.2 });
+      noise({ f: 60, type: 'lowpass', peak: .4, dec: 2.4, when: delay + .12, dur: 2.8 });
+      tone({ f: 46, f2: 28, dur: 1.8, type: 'triangle', peak: .28, when: delay + .05 });
+    },
     dry() { tone({ f: 1500, dur: .03, type: 'square', peak: .1 }); noise({ f: 2000, type: 'highpass', peak: .08, dec: .03 }); },
     reload() {
       noise({ f: 900, peak: .2, dec: .05, when: .15 });
@@ -124,6 +156,7 @@ const AudioFX = (() => {
     objective() { tone({ f: 660, dur: .12, peak: .2 }); tone({ f: 880, dur: .16, peak: .2, when: .12 }); },
     ui() { tone({ f: 1050, dur: .04, type: 'square', peak: .08 }); },
     warn() { tone({ f: 880, dur: .1, type: 'square', peak: .14 }); tone({ f: 880, dur: .1, type: 'square', peak: .14, when: .18 }); },
+    pick() { tone({ f: 700, dur: .06, type: 'square', peak: .1 }); tone({ f: 1050, dur: .09, type: 'square', peak: .12, when: .07 }); },
     radio() { tone({ f: 1350, dur: .05, type: 'square', peak: .05 }); tone({ f: 1350, dur: .05, type: 'square', peak: .05, when: .08 }); },
     win() { [523, 659, 784, 1046].forEach((f, i) => tone({ f, dur: .18, peak: .18, when: i * .14 })); },
     lose() { tone({ f: 220, f2: 90, dur: .7, type: 'sawtooth', peak: .2 }); },
@@ -161,41 +194,350 @@ try {
 renderer.domElement.classList.add('jm-canvas');
 stage.insertBefore(renderer.domElement, stage.firstChild);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.38;
+// Saltline 管线:场景渲成线性 HDR,ACES/AgX 调色挪进合成 pass(见 GRADE_PASS)
+renderer.toneMapping = THREE.NoToneMapping;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
+/* —— Saltline 后期链:HDR → Bloom → 调色合成(EffectComposer 组件在 boot 动态加载,失败回退直渲) —— */
+let composer = null, bloomPass = null, gradePass = null, godRayPass = null;
+
+/* 调色合成(逐行对照 artifact 最终合成 pass):径向色差 → 曝光 → ACES×AgX punchy →
+   分色调(teal 阴影/暖高光) → S 曲线 → 抬黑 → 饱和度 → 暗角 → 受击红边 → sRGB → 颗粒+去带抖动 */
+const GRADE_PASS = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uTime: { value: 0 },
+    uExposure: { value: 1.1 },
+    uAgxMix: { value: .25 },
+    uVignette: { value: .3 },
+    uGrain: { value: .02 },
+    uCA: { value: .0013 },
+    uAspect: { value: 1.78 },
+    uDamage: { value: 0 },
+    uLowHealth: { value: 0 },
+    uAds: { value: 0 },
+    uFlash: { value: 0 },
+    uSunUv: { value: new THREE.Vector2(.5, .5) },
+    uSunVis: { value: 0 },
+    uSunCol: { value: new THREE.Vector3(.64, .46, .27) },
+    uFlare: { value: .16 },
+  },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+precision highp float;
+varying vec2 vUv;
+uniform sampler2D tDiffuse;
+uniform float uTime, uExposure, uAgxMix, uVignette, uGrain, uCA, uAspect;
+uniform float uDamage, uLowHealth, uAds, uFlash;
+uniform vec2 uSunUv;
+uniform float uSunVis, uFlare;
+uniform vec3 uSunCol;
+float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float luma(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+// ---- AgX(Filament/Blender fit,punchy) ----
+const mat3 SL_REC2020_TO_SRGB = mat3(vec3(1.6605, -0.1246, -0.0182), vec3(-0.5876, 1.1329, -0.1006), vec3(-0.0728, -0.0083, 1.1187));
+const mat3 SL_SRGB_TO_REC2020 = mat3(vec3(0.6274, 0.0691, 0.0164), vec3(0.3293, 0.9195, 0.0880), vec3(0.0433, 0.0113, 0.8956));
+vec3 slAgxContrast(vec3 x){ vec3 x2 = x * x; vec3 x4 = x2 * x2; return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232; }
+vec3 slAgx(vec3 color){
+  const mat3 inset = mat3(vec3(0.856627153315983, 0.137318972929847, 0.11189821299995), vec3(0.0951212405381588, 0.761241990602591, 0.0767994186031903), vec3(0.0482516061458583, 0.101439036467562, 0.811302368396859));
+  const mat3 outset = mat3(vec3(1.1271005818144368, -0.1413297634984383, -0.14132976349843826), vec3(-0.11060664309660323, 1.157823702216272, -0.11060664309660294), vec3(-0.016493938717834573, -0.016493938717834257, 1.2519364065950405));
+  const float minEv = -12.47393, maxEv = 4.026069;
+  color = inset * (SL_SRGB_TO_REC2020 * color);
+  color = clamp((log2(max(color, 1e-10)) - minEv) / (maxEv - minEv), 0.0, 1.0);
+  color = slAgxContrast(color);
+  float l = dot(color, vec3(0.2126, 0.7152, 0.0722));
+  color = pow(max(color, vec3(0.0)), vec3(1.18));
+  color = l + (color - l) * 1.22;
+  color = outset * color;
+  color = pow(max(color, vec3(0.0)), vec3(2.2));
+  return clamp(SL_REC2020_TO_SRGB * color, 0.0, 1.0);
+}
+// ---- ACES(Hill fit) ----
+vec3 slRRTODT(vec3 v){ vec3 a = v * (v + 0.0245786) - 0.000090537; vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081; return a / b; }
+vec3 slAces(vec3 c){
+  const mat3 inM = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
+  const mat3 outM = mat3(vec3(1.60475, -0.10208, -0.00327), vec3(-0.53108, 1.10813, -0.07276), vec3(-0.07367, -0.00605, 1.07602));
+  return clamp(outM * slRRTODT(inM * (c * 1.3)), 0.0, 1.0);
+}
+vec3 toSRGB(vec3 c){ return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }
+// ---- 太阳光斑(逐行对照 artifact flare():眩光 + 衍射刺 + 轴向 ghost + 反侧光环) ----
+vec3 flare(vec2 uv, vec2 sun, float vis){
+  vec2 asp = vec2(uAspect, 1.0);
+  vec2 p = (uv - 0.5) * asp, s = (sun - 0.5) * asp;
+  vec2 dv = p - s; float r = length(dv);
+  vec3 c = vec3(0.0);
+  float ang = atan(dv.y, dv.x);
+  float spikes = pow(abs(cos(ang * 3.0 + 0.4)), 24.0) + 0.6 * pow(abs(cos(ang * 4.0 - 1.1)), 40.0);
+  c += uSunCol * (0.020 / (r * r * 9.0 + 0.010) + 0.10 * exp(-r * 3.2));
+  c += uSunCol * spikes * 0.30 * exp(-r * 5.5);
+  vec3 g = vec3(0.0);
+  float k0 = length(p + s * 0.38);  g += vec3(0.30, 0.75, 0.55) * smoothstep(0.085, 0.06, k0) * 0.050;
+  float k1 = length(p + s * 0.82);  g += vec3(0.85, 0.45, 0.25) * smoothstep(0.045, 0.030, k1) * 0.075;
+  float k2 = length(p + s * 1.35);  g += vec3(0.35, 0.50, 0.95) * smoothstep(0.17, 0.12, k2) * (0.4 + 0.6 * smoothstep(0.05, 0.16, k2)) * 0.040;
+  float k3 = length(p - s * 0.45);  g += vec3(0.80, 0.70, 0.35) * smoothstep(0.030, 0.018, k3) * 0.060;
+  float hr = length(p + s * 0.15);
+  g += vec3(0.45, 0.55, 0.85) * exp(-pow((hr - 0.52) * 16.0, 2.0)) * 0.035 * smoothstep(0.1, 0.5, length(s));
+  c += g * uSunCol * 2.4;
+  return c * vis;
+}
+void main(){
+  vec2 c = vUv - 0.5;
+  float r2 = dot(c * vec2(uAspect, 1.0), c * vec2(uAspect, 1.0)) / (0.25 * (uAspect * uAspect + 1.0));
+  // 径向色差(受击时略增)
+  vec2 off = c * r2 * (uCA + uDamage * 0.006);
+  vec3 col = vec3(texture2D(tDiffuse, vUv + off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - off).b);
+  // 太阳光斑(遮挡测试在 JS 侧做)
+  if (uSunVis > 0.002) col += flare(vUv, uSunUv, uSunVis) * uFlare;
+  // 曝光(眼适应在 JS 侧测光)
+  col *= uExposure;
+  col += vec3(1.0, 0.97, 0.9) * uFlash * 2.5;
+  // filmic:ACES 出燃烧的橙,AgX 让高光滚落到白;原作 25% AgX
+  col = mix(slAces(col), slAgx(col), uAgxMix);
+  // ---- grade(display-linear) ----
+  float l = luma(col);
+  vec3 sh = vec3(0.80, 1.01, 1.13), hi = vec3(1.07, 1.0, 0.90);
+  col *= mix(sh, hi, smoothstep(0.03, 0.55, l));
+  col = mix(col, col * col * (3.0 - 2.0 * col), 0.22);
+  col = col * 0.988 + vec3(0.006, 0.0085, 0.011);
+  float sat = (1.0 - 0.65 * uLowHealth) * (1.0 - 0.5 * uDamage);
+  l = luma(col);
+  col = mix(vec3(l), col, sat);
+  float vig = uVignette + uLowHealth * 0.55 + uAds * 0.22;
+  float vr = smoothstep(0.15 - uAds * 0.08, 1.05, r2);
+  col *= 1.0 - vig * vr * vr * (3.0 - 2.0 * vr);
+  float edge = smoothstep(0.18, 1.0, r2);
+  col = mix(col, vec3(0.55, 0.02, 0.01) * (0.35 + l), clamp(uDamage * edge * 0.85 + uLowHealth * edge * edge * 0.25 * (0.75 + 0.25 * sin(uTime * 5.0)), 0.0, 1.0));
+  col = toSRGB(clamp(col, 0.0, 1.0));
+  // 动态胶片颗粒(亮度加权)+ 去带抖动(Saltline iA pass 折叠)
+  vec2 seed = gl_FragCoord.xy + fract(uTime * vec2(7.31, 3.17)) * vec2(311.7, 173.3);
+  float g = hash12(seed) + hash12(seed + 57.3) - 1.0;
+  l = dot(col, vec3(0.299, 0.587, 0.114));
+  col += g * uGrain * mix(1.0, 0.30, smoothstep(0.25, 0.9, l)) * (0.35 + 0.65 * smoothstep(0.0, 0.08, l));
+  col += (hash12(gl_FragCoord.xy * 1.37 + 11.0) + hash12(gl_FragCoord.xy * 0.71 + 3.0) - 1.0) / 255.0;
+  gl_FragColor = vec4(col, 1.0);
+}`,
+};
+
+/* —— 体积光 god-ray:从太阳屏幕位置径向采样,亮部(云缝/太阳盘)拖出光柱 ——
+   48 步径向累积,亮度阈值滤出天空亮部,遮挡与可见度由 JS 逐帧计算 */
+const GODRAY_PASS = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uSunUv: { value: new THREE.Vector2(.5, .5) },
+    uVisible: { value: 0 },
+    uIntensity: { value: .35 },
+  },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+precision highp float;
+varying vec2 vUv;
+uniform sampler2D tDiffuse;
+uniform vec2 uSunUv;
+uniform float uVisible, uIntensity;
+void main(){
+  vec4 base = texture2D(tDiffuse, vUv);
+  // IGN 哈希抖动起始步:消除径向采样的步进 aliasing(Saltline volumetric 同款手法)
+  vec3 p3 = fract(vec3(gl_FragCoord.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  float jit = fract((p3.x + p3.y) * p3.z);
+  vec2 delta = (uSunUv - vUv) * (1.0 / 64.0);
+  vec2 uv = vUv + delta * jit;
+  float decay = 1.0;
+  vec3 acc = vec3(0.0);
+  for (int i = 0; i < 64; i++) {
+    uv += delta;
+    if (uv.x < -0.02 || uv.x > 1.02 || uv.y < -0.02 || uv.y > 1.02) continue;
+    vec3 s = texture2D(tDiffuse, uv).rgb;
+    float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
+    acc += s * smoothstep(2.0, 8.0, lum) * decay;
+    decay *= 0.945;
+  }
+  gl_FragColor = vec4(base.rgb + acc / 64.0 * uIntensity * uVisible, base.a);
+}`,
+};
+
 const scene = new THREE.Scene();
-scene.fog = new THREE.FogExp2(0x131720, 0.0058);
+const FOG_COLOR = 0x8a857c; // Saltline 式暖灰浓雾(远景融化,前景深黑)
+scene.fog = new THREE.FogExp2(FOG_COLOR, 0.0105);
 const camera = new THREE.PerspectiveCamera(75, 1, 0.05, 800);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 
 const sunDir = new THREE.Vector3(0.22, 0.14, -0.96).normalize();
 
-/* 天空穹 */
+/* ============================================================
+   天空穹 —— SALTLINE_SKY 完整移植
+   fbm 程序化云层 / 太阳在云里撕开的燃烧缺口 / Mie 光环 /
+   云下暖光自阴影 / 薄碎云 scud / 云层内片状闪电 / 海平线以下雾
+   (shader 逐行对照 artifact:Ug 噪声 + Ng 地平线 + H6 主体)
+   ============================================================ */
+const SKY_VERT = `
+varying vec3 vDir;
+void main(){ vDir = position; vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0); gl_Position = p.xyww; }`;
+const SKY_FRAG = `
+precision highp float;
+varying vec3 vDir;
+uniform float uTime, uEnv, uFlash;
+uniform vec3 uFlashDir;
+uniform sampler2D tNoise;
+uniform vec3 uSunDir, uHor, uHorAway, uSunCol;
+float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return texture2D(tNoise, (i + f + 0.5) / 256.0).r; }
+float fbm5(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++){ s += a * n2(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 17.3; a *= 0.5; } return s / 0.96875; }
+float fbm3(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 3; i++){ s += a * n2(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 17.3; a *= 0.5; } return s / 0.875; }
+float skyToSun(vec3 d){ return clamp(dot(normalize(d.xz + vec2(1e-5)), normalize(uSunDir.xz)) * 0.5 + 0.5, 0.0, 1.0); }
+vec3 horizonColor(vec3 d){
+  float ts = skyToSun(d);
+  vec3 c = mix(uHorAway, uHorAway * 1.25 + vec3(0.05, 0.03, 0.02), smoothstep(0.2, 0.75, ts));
+  c = mix(c, uHor * vec3(1.9, 1.55, 1.2), pow(ts, 6.0));
+  c = mix(c, vec3(1.0, 0.60, 0.24) * 3.4, pow(ts, 34.0));
+  return c;
+}
+void main(){
+  vec3 d = normalize(vDir);
+  float h = max(d.y, 0.0);
+  float mu = dot(d, uSunDir);
+  float s = max(mu, 0.0);
+  float ts = skyToSun(d);
+
+  // ---- 云层后面的晴空 ----
+  vec3 hc = horizonColor(d);
+  vec3 midC = mix(vec3(0.15, 0.24, 0.36), vec3(0.72, 0.50, 0.34), pow(ts, 3.0));
+  vec3 clearC = mix(hc, midC, smoothstep(0.0, 0.17, h));
+  clearC = mix(clearC, vec3(0.085, 0.145, 0.24), smoothstep(0.10, 0.5, h));
+  // 环绕太阳的 Mie 光晕(四级;系数较原作收敛,弥补无后期 ACES 压制)
+  clearC += uSunCol * vec3(1.0, 0.86, 0.68) * (pow(s, 8.0) * 0.14 + pow(s, 64.0) * 0.55 + pow(s, 600.0) * 1.5 + pow(s, 6000.0) * 8.0);
+
+  // ---- 云层:东西向条带 + 扭曲 fbm + 脊状云底 ----
+  vec2 cuv = d.xz / (h + 0.10) * vec2(0.62, 0.95);
+  vec2 wind = vec2(-0.012, 0.004) * uTime;
+  vec2 q = cuv + wind;
+  float warp = fbm3(q * 0.45 + 7.1);
+  vec2 qq = q + (warp - 0.5) * 1.3;
+  float dens = fbm5(qq);
+  float ridg = 1.0 - abs(2.0 * fbm3(qq * 3.1 + 5.0) - 1.0);
+  dens = dens * 0.86 + (ridg - 0.6) * 0.16 * smoothstep(0.03, 0.25, h);
+  float big = n2(q * 0.19 + 3.7);
+  float body = dens * 0.74 + big * 0.36;
+  float cov = smoothstep(0.31, 0.50, body);
+  // 云盖在朝阳的地平线方向收边:烧穿的缺口,其余方向几乎压到海面
+  float edge = mix(0.030, 0.285, pow(ts, 1.7));
+  float rag = (n2(q * 0.9 + 11.0) - 0.5) * 0.16 + (dens - 0.5) * 0.10;
+  float deck = smoothstep(edge - 0.035, edge + 0.11, h + rag * (0.35 + ts));
+  cov *= deck;
+  // 太阳永远从缺口处的破洞里烧出来,绝不躲在实心云后
+  float hole = smoothstep(0.972, 0.9985, mu + (dens - 0.5) * 0.012);
+  cov *= 1.0 - 0.93 * hole;
+  // 缺口里漂移的薄碎云(微微遮日,被点着)
+  float scud = smoothstep(0.55, 0.85, fbm3(q * vec2(0.55, 1.9) + 31.0)) * (1.0 - deck) * smoothstep(0.02, 0.10, h) * 0.55 * (1.0 - 0.8 * hole);
+
+  // 云的光照:朝太阳方向的密度梯度 = 云底起伏的自阴影
+  vec2 sd = normalize(uSunDir.xz);
+  float densS = fbm5(qq + sd * 0.22);
+  float relief = clamp((dens - densS) * 4.5 + 0.5, 0.0, 1.0);
+  float thick = smoothstep(0.40, 0.72, body);
+  vec3 cool = mix(vec3(0.155, 0.195, 0.255), vec3(0.030, 0.042, 0.064), thick);
+  cool *= 0.55 + 0.9 * relief * relief;
+  cool += vec3(0.07, 0.10, 0.15) * pow(1.0 - thick, 3.0);
+  // 缺口方向掠过云底的暖光:越近太阳、越近云盖边缘越强
+  float nearSun = pow(ts, 5.0) * exp(-max(h - edge, 0.0) * 4.5) * 0.9 + pow(s, 7.0) * 0.9;
+  vec3 warm = (uHor * vec3(1.30, 0.66, 0.40)) * nearSun * (0.05 + 2.2 * relief * relief * relief) * 1.15;
+  // 缺口边缘云变薄处的燃烧边
+  float rim = cov * (1.0 - cov) * 4.0;
+  warm += uSunCol * rim * pow(ts, 4.0) * (0.5 + 1.6 * pow(s, 6.0)) * (1.0 - 0.85 * hole);
+  vec3 cloudC = cool + warm;
+  // 云层内的片状闪电
+  float fl = uFlash * pow(max(dot(d, uFlashDir), 0.0), 5.0);
+  cloudC += vec3(0.55, 0.68, 1.0) * fl * (0.4 + 2.2 * dens * dens);
+  // 大气透视:远云融进地平线色
+  cloudC = mix(cloudC, hc * 0.55 + cloudC * 0.45, exp(-h * 11.0));
+
+  vec3 col = mix(clearC, cloudC, cov * 0.985);
+  vec3 scudC = mix(vec3(0.10, 0.11, 0.14), uHor * 1.5, pow(ts, 3.0)) + uSunCol * pow(s, 24.0) * 2.0;
+  col = mix(col, scudC, scud);
+
+  // 太阳圆盘(环境烘制时排除:那里由平行光当太阳)
+  float veil = (1.0 - cov * 0.92) * (1.0 - scud * 0.7);
+  float disk = smoothstep(0.999905, 0.999955, mu);
+  col += vec3(1.0, 0.80, 0.52) * disk * 110.0 * veil * (1.0 - uEnv);
+
+  // 地平线以下:海雾 / 地面反光(大多被几何挡住)
+  if (d.y < 0.0) {
+    float t = clamp(-d.y * 5.0, 0.0, 1.0);
+    vec3 low = mix(uHorAway * 0.42, vec3(0.060, 0.064, 0.070), uEnv);
+    low += uHor * 0.55 * pow(ts, 6.0) * exp(d.y * 7.0);
+    col = mix(hc + uSunCol * pow(s, 48.0) * 1.5, low, smoothstep(0.0, 1.0, t));
+  }
+  col = mix(col, min(col, vec3(6.0)) * 0.32, uEnv);
+  gl_FragColor = vec4(max(col, vec3(0.0)), 1.0);
+}`;
+
+function makeSkyNoiseTex() {
+  // Saltline Oy():xorshift 白噪声 256²
+  const data = new Uint8Array(256 * 256 * 4);
+  let st = 2654435769;
+  const rnd = () => (st ^= st << 13, st >>>= 0, st ^= st >>> 17, st ^= st << 5, st >>>= 0, st / 4294967296);
+  for (let i = 0; i < 256 * 256; i++) {
+    data[i * 4] = rnd() * 256; data[i * 4 + 1] = rnd() * 256; data[i * 4 + 2] = rnd() * 256; data[i * 4 + 3] = 255;
+  }
+  const t = new THREE.DataTexture(data, 256, 256);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = t.minFilter = THREE.LinearFilter;
+  t.generateMipmaps = false;
+  t.needsUpdate = true;
+  return t;
+}
+
+let skyMat = null;
 {
-  const skyMat = new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false,
-    uniforms: { uSun: { value: sunDir.clone() } },
-    vertexShader: `varying vec3 vDir; void main(){ vDir=normalize(position); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
-    fragmentShader: `varying vec3 vDir; uniform vec3 uSun;
-      void main(){
-        float h = clamp(vDir.y, -0.1, 1.0);
-        vec3 col = mix(vec3(0.135,0.10,0.082), vec3(0.024,0.032,0.058), smoothstep(0.0,0.42,h));
-        col = mix(col, vec3(0.30,0.18,0.10), exp(-abs(h)*11.0)*0.5);
-        float s = max(dot(vDir,uSun),0.0);
-        col += vec3(1.0,0.52,0.22)*(pow(s,32.0)*1.0 + pow(s,7.0)*0.2);
-        gl_FragColor = vec4(col,1.0);
-      }`,
+  skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uEnv: { value: 0 },
+      uFlash: { value: 0 },
+      uFlashDir: { value: new THREE.Vector3(1, .5, 0).normalize() },
+      tNoise: { value: makeSkyNoiseTex() },
+      uSunDir: { value: sunDir.clone() },
+      uHor: { value: new THREE.Vector3(0.50, 0.29, 0.15) },   // Saltline 暮色地平线(含眼适应等效压暗)
+      uHorAway: { value: new THREE.Vector3(0.084, 0.116, 0.158) },
+      uSunCol: { value: new THREE.Vector3(0.64, 0.46, 0.27) },
+    },
+    vertexShader: SKY_VERT,
+    fragmentShader: SKY_FRAG,
   });
-  scene.add(new THREE.Mesh(new THREE.SphereGeometry(480, 24, 16), skyMat));
+  const sky = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), skyMat);
+  sky.frustumCulled = false;   // 顶点着色器只取方向(p.xyww),网格位置无关
+  sky.renderOrder = -1000;
+  scene.add(sky);
+}
+
+/* Saltline Vy:把天空烘成 PMREM 环境贴图(uEnv=1 抑制太阳盘),全场 PBR 染上暮色 */
+/* 体积光/光斑共用:太阳遮挡射线与屏幕投影(须在 camera 之后创建) */
+const volRay = new THREE.Raycaster();
+volRay.camera = camera;
+const _sunNdc = new THREE.Vector3();
+/* 眼适应:64×36 测光 RT,每 30 帧 log 平均,tau 1.5s 平滑(Saltline adapt 的简化版) */
+let adaptRT = null, adaptBuf = null, adaptFrame = 0, adaptExp = 1.1, adaptK = 0;
+
+function bakeSkyEnvironment() {
+  try {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new THREE.Scene();
+    const envMat = skyMat.clone();
+    envMat.uniforms.uEnv.value = 1;
+    envScene.add(new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), envMat));
+    scene.environment = pmrem.fromScene(envScene, 0.05).texture;
+    pmrem.dispose();
+  } catch (e) {
+    console.warn('[jimao] 天空环境贴图烘制失败,继续无环境光模式', e);
+  }
 }
 
 /* 灯光 */
-scene.add(new THREE.HemisphereLight(0x54648c, 0x2c251c, 1.15));
-const sun = new THREE.DirectionalLight(0xffab68, 2.4);
+const hemi = new THREE.HemisphereLight(0x54648c, 0x2c251c, 1.5);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffab68, 1.25);
 sun.position.copy(sunDir).multiplyScalar(160);
 sun.castShadow = true;
 sun.shadow.camera.left = -130; sun.shadow.camera.right = 130;
@@ -206,7 +548,43 @@ sun.shadow.mapSize.setScalar(2048);
 sun.shadow.camera.updateProjectionMatrix();
 scene.add(sun); scene.add(sun.target);
 
-/* 太阳光斑(加色精灵,不受雾) */
+/* Saltline thunder:30-60s 随机片状闪电,0.9s 双正弦衰减包络,雷声延迟到达 */
+const thunder = { next: rand(12, 30), t: 99, power: 0, dir: new THREE.Vector3(1, .5, 0).normalize() };
+let flashEl = null;
+function buildFlash() {
+  if (flashEl) return;
+  flashEl = document.createElement('div');
+  flashEl.className = 'jm-flash';
+  $('jm-hud').appendChild(flashEl);
+}
+function updateSky(dt) {
+  if (!skyMat) return;
+  skyMat.uniforms.uTime.value = nowSec;
+  thunder.next -= dt;
+  if (thunder.next <= 0) {
+    thunder.next = 30 + Math.random() * 30;
+    thunder.t = 0;
+    thunder.power = .3 + Math.random() * .7;
+    const F = Math.PI * (.55 + Math.random() * .9);
+    thunder.dir.set(Math.cos(F), .35 + Math.random() * .3, Math.sin(F) * (Math.random() < .5 ? -1 : 1)).normalize();
+    AudioFX.thunderAt(.4 + Math.random() * 1.2); // 声音比光晚到
+  }
+  thunder.t += dt;
+  const v = thunder.t < .9
+    ? thunder.power * Math.exp(-thunder.t * 5) * (.55 + .45 * Math.sin(thunder.t * 47) * Math.sin(thunder.t * 13 + 1)) * .35
+    : 0;
+  const f = Math.max(0, v);
+  skyMat.uniforms.uFlash.value = f;
+  skyMat.uniforms.uFlashDir.value.copy(thunder.dir);
+  // 无后期管线的等价白闪:环境/太阳光瞬时抬升 + HUD 白幕
+  // (基础强度 1.5:太阳 2.4 时贴地平线视角看大平面会出现 Vis 掠射爆炸,路面烧金)
+  hemi.intensity = 1.5 + f * 5;
+  sun.intensity = 1.25 + f * 3;
+  // 合成 pass 里也吃 uFlash(×2.5),DOM 白幕只做辅助(Saltline 闪光不打到 HUD)
+  if (flashEl) flashEl.style.opacity = (f * .18).toFixed(3);
+}
+
+/* 程序化光斑纹理(枪口焰/敌人标记等仍用) */
 function makeGlowTex() {
   const c = document.createElement('canvas'); c.width = c.height = 128;
   const g = c.getContext('2d');
@@ -218,16 +596,6 @@ function makeGlowTex() {
   return new THREE.CanvasTexture(c);
 }
 const glowTex = makeGlowTex();
-{
-  const sunSpr = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffb070, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false, opacity: .9 }));
-  sunSpr.scale.set(78, 78, 1);
-  sunSpr.position.copy(sunDir).multiplyScalar(430);
-  scene.add(sunSpr);
-  const core = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xfff2d0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false }));
-  core.scale.set(26, 26, 1);
-  core.position.copy(sunDir).multiplyScalar(428);
-  scene.add(core);
-}
 
 /* ============================================================
    程序化贴图
@@ -340,6 +708,83 @@ function texWindows() {
       g.fillStyle = Math.random() < .72 ? 'rgba(255,214,150,.92)' : 'rgba(60,66,78,.9)';
       g.fillRect(x, y, 11, 8);
     }
+  });
+}
+/* —— Saltline 场景融合:程序化贴图补件 —— */
+/* 百叶通风墙 */
+function texLouver() {
+  return canvasTex(128, 128, (g, w, h) => {
+    g.fillStyle = '#565d64'; g.fillRect(0, 0, w, h);
+    for (let y = 6; y < h - 6; y += 12) {
+      g.fillStyle = 'rgba(20,24,28,.85)'; g.fillRect(8, y, w - 16, 5);
+      g.fillStyle = 'rgba(255,255,255,.14)'; g.fillRect(8, y + 5, w - 16, 2);
+    }
+    g.strokeStyle = 'rgba(30,34,38,.8)'; g.lineWidth = 4; g.strokeRect(2, 2, w - 4, h - 4);
+  });
+}
+/* 仓库环氧地坪:浅灰地坪 + 黄色通道线 + 大字 stencil + 油渍拉毛 */
+function texEpoxy() {
+  return canvasTex(512, 256, (g, w, h) => {
+    g.fillStyle = '#484d55'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 900; i++) {
+      g.fillStyle = Math.random() < .5 ? 'rgba(255,255,255,.03)' : 'rgba(0,0,0,.06)';
+      g.fillRect(rand(0, w), rand(0, h), rand(2, 8), rand(1, 2));
+    }
+    g.fillStyle = 'rgba(196,158,62,.8)';
+    g.fillRect(0, 40, w, 5); g.fillRect(0, h - 46, w, 5);
+    g.fillStyle = 'rgba(196,158,62,.55)';
+    for (let x = 0; x < w; x += 46) g.fillRect(x, h / 2 - 2, 26, 4);
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = 'rgba(220,226,232,.42)';
+    g.font = '900 52px "Noto Sans SC", "Microsoft YaHei", sans-serif';
+    g.fillText('几猫港务 · 四号库', w / 2, h / 2 - 24);
+    g.font = '700 21px Consolas, monospace';
+    g.fillText('B4 WORKSHOP — KEEP LANE CLEAR', w / 2, h / 2 + 22);
+    for (let i = 0; i < 7; i++) {
+      g.fillStyle = `rgba(12,12,14,${rand(.12, .3)})`;
+      g.beginPath(); g.ellipse(rand(20, w - 40), rand(20, h - 40), rand(14, 44), rand(8, 20), rand(0, 3), 0, 7); g.fill();
+    }
+  });
+}
+/* 枪械铭牌:阳极深板 + 雕刻白字 + 角螺钉 + 导轨刻度(Saltline canvas atlas 同款做法) */
+function texGunPlate(name, en, spec, prop) {
+  return canvasTex(512, 128, (g, w, h) => {
+    const grd = g.createLinearGradient(0, 0, 0, h);
+    grd.addColorStop(0, '#232a33'); grd.addColorStop(.5, '#1a2029'); grd.addColorStop(1, '#131820');
+    g.fillStyle = grd; g.fillRect(0, 0, w, h);
+    g.strokeStyle = 'rgba(255,255,255,.12)'; g.lineWidth = 2; g.strokeRect(3, 3, w - 6, h - 6);
+    [[12, 12], [w - 12, 12], [12, h - 12], [w - 12, h - 12]].forEach(([x, y]) => {
+      g.fillStyle = 'rgba(200,208,216,.3)';
+      g.beginPath(); g.arc(x, y, 4.5, 0, 7); g.fill();
+      g.fillStyle = 'rgba(0,0,0,.5)';
+      g.fillRect(x - 3, y - .8, 6, 1.6);
+    });
+    g.fillStyle = 'rgba(255,255,255,.16)';
+    for (let x = 20; x < w - 20; x += 10) g.fillRect(x, h - 9, 5, 3);
+    g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+    g.fillStyle = 'rgba(232,236,240,.92)';
+    g.font = '900 42px "Noto Sans SC", "Microsoft YaHei", sans-serif';
+    g.fillText(name, 20, 46);
+    g.fillStyle = 'rgba(200,208,216,.66)';
+    g.font = '600 17px Consolas, monospace';
+    g.fillText(en, 20, 72);
+    g.fillStyle = 'rgba(255,184,119,.8)';
+    g.font = '500 15px Consolas, monospace';
+    g.fillText(spec, 20, 94);
+    g.fillStyle = 'rgba(200,208,216,.4)';
+    g.font = '500 12px "Noto Sans SC", sans-serif';
+    g.fillText(prop, 20, 114);
+  });
+}
+/* 涂漆 stencil(透明底):地面大字 / 舷名 / 起重机铭牌 */
+function texStencil(main, sub, color) {
+  return canvasTex(512, 128, (g, w, h) => {
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = color;
+    g.font = '900 58px "Noto Sans SC", "Microsoft YaHei", sans-serif';
+    g.fillText(main, w / 2, 44);
+    g.font = '700 24px Consolas, monospace';
+    g.fillText(sub, w / 2, 98);
   });
 }
 /* 湿地面:roughness/metalness 共享斑点的成对贴图(拉丝 + 洼陷光泽) */
@@ -456,8 +901,8 @@ function makeReflMat(tint, ripple, edgeFade, reflK, waves) {
       uEdge: { value: edgeFade ? 1 : 0 },
       uReflK: { value: reflK },
       uWaves: { value: waves },
-      uFogColor: { value: new THREE.Color(0x10131c) },
-      uFogDensity: { value: 0.0058 },
+      uFogColor: { value: new THREE.Color(FOG_COLOR) },
+      uFogDensity: { value: 0.0105 },
     },
     vertexShader: REFL_VERT,
     fragmentShader: REFL_FRAG,
@@ -471,7 +916,7 @@ function buildReflector() {
   mirrorCam = new THREE.PerspectiveCamera(75, 1, 0.1, 700);
   reflMatPuddle = makeReflMat(0x0a1018, 1.0, true, .9, .3);
   reflMatSea = makeReflMat(0x0a1420, 2.6, false, .5, 1.0);
-  reflMatSea.uniforms.uFogDensity.value = 0.0085; // 海面雾更浓,远处沉入夜色
+  reflMatSea.uniforms.uFogDensity.value = 0.0105; // 海面与雾同浓,远处沉入大气
   reflMatPuddle.uniforms.tRefl.value = reflRT.texture;
   reflMatSea.uniforms.tRefl.value = reflRT.texture;
   puddleFallbackMat = new THREE.MeshStandardMaterial({ color: 0x0d1118, roughness: .06, metalness: .75 });
@@ -530,13 +975,42 @@ function solidBox(w, h, d, mat, x, y, z, opts = {}) {
 
 let matContainer, matConcrete, matWood, matDark, matSteel, matYellow;
 
+/* Saltline 场景融合:旋转件统一驱动(起重机雷达 / 仓库排风扇 / 货轮雷达) */
+const spinners = [];
+/* 环境音调度计时(雾角 / 鸥鸣 / 箱体撞响) */
+const ambient = { fog: rand(26, 60), gull: rand(8, 22), bang: rand(24, 55) };
+/* 远景海鸥群(致敬 Saltline gull flock——几猫港区的上空本来就属于夜鸥) */
+let flock = null;
+function buildFlock() {
+  flock = new THREE.Group();
+  const matBird = new THREE.MeshBasicMaterial({ color: 0x11161d });
+  for (let i = 0; i < 7; i++) {
+    const b = new THREE.Group();
+    const mkWing = side => {
+      const pivot = new THREE.Group();
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(.85, .02, .24), matBird);
+      wing.position.x = side * .42;
+      pivot.add(wing);
+      b.add(pivot);
+      return pivot;
+    };
+    const wl = mkWing(-1), wr = mkWing(1);
+    b.userData = { wl, wr, phase: rand(0, 6.3), ang: rand(0, 6.3), r: rand(24, 42), h: rand(20, 30), sp: rand(.14, .28) };
+    flock.add(b);
+  }
+  flock.position.set(46, 0, -110); // 海面上空盘旋
+  scene.add(flock);
+}
+
 function buildGround() {
   const wet = texWetPair();
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(240, 174),
     new THREE.MeshStandardMaterial({
       map: texAsphalt(), roughnessMap: wet.rough, metalnessMap: wet.metal,
-      roughness: 1, metalness: 1, color: 0xdde3e8,
+      roughness: 1, metalness: .3, color: 0xb2b6ba,
+      // metalness/env 双压:暮色天空环境下,贴地平线视角的掠射镜面会把湿地烧成金镜
+      envMapIntensity: .15,
     })
   );
   ground.rotation.x = -Math.PI / 2; ground.position.set(0, 0, -7);
@@ -574,6 +1048,44 @@ function buildGround() {
     bar.rotation.x = -Math.PI / 2; bar.position.set(-60.4 + i * 1.7, .025, 52);
     worldGroup.add(bar);
   }
+
+  /* —— Saltline 场景融合:码头岸线细节 —— */
+  // 舷侧轮胎护舷(挂在码头壁上)
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: .95 });
+  for (let x = -66; x <= 66; x += 12) {
+    const tire = new THREE.Mesh(new THREE.TorusGeometry(.52, .2, 8, 18), tireMat);
+    tire.position.set(x + rand(-1.5, 1.5), .52, -84.35);
+    tire.castShadow = true;
+    worldGroup.add(tire);
+  }
+  // 系船柱
+  for (let x = -60; x <= 60; x += 20) {
+    const bollard = new THREE.Mesh(new THREE.CylinderGeometry(.14, .26, .55, 10), matSteel);
+    bollard.position.set(x, 1.32, -82.6);
+    bollard.castShadow = true;
+    worldGroup.add(bollard);
+    addCollider(x, -82.6, .3, .3);
+  }
+  // 登船梯(四号泊位,撤离点旁下到海面)
+  {
+    const railGeo = new THREE.BoxGeometry(.07, 4.6, .07);
+    [-.22, .22].forEach(dx => {
+      const rail = new THREE.Mesh(railGeo, matSteel);
+      rail.position.set(10 + dx, -1.2, -84.4);
+      worldGroup.add(rail);
+    });
+    for (let k = 0; k < 9; k++) {
+      const rung = new THREE.Mesh(new THREE.BoxGeometry(.5, .06, .07), matSteel);
+      rung.position.set(10, 1.0 - k * .5, -84.4);
+      worldGroup.add(rung);
+    }
+  }
+  // 地面大字 stencil:保持净空(Saltline "KEEP CLEAR" 的几猫版)
+  const stencil1 = new THREE.Mesh(new THREE.PlaneGeometry(12, 3),
+    new THREE.MeshBasicMaterial({ map: texStencil('保持净空', 'KEEP CLEAR — BERTH 4', 'rgba(212,170,60,.8)'), transparent: true }));
+  stencil1.rotation.x = -Math.PI / 2; // canvas 上缘 → 北:从堆场走来的玩家正好可读
+  stencil1.position.set(10, .03, -74);
+  worldGroup.add(stencil1);
 }
 
 /* 堆场集装箱 */
@@ -634,7 +1146,7 @@ function buildContainers() {
 
 /* 仓库 */
 function buildWarehouse() {
-  const wallMat = new THREE.MeshStandardMaterial({ map: texRib(), roughness: .8, metalness: .1, color: 0xcfd4d8 });
+  const wallMat = new THREE.MeshStandardMaterial({ map: texRib(), roughness: .8, metalness: .1, color: 0x5d646c, envMapIntensity: .45 });
   const wh = new THREE.Group();
   // 北墙 / 南墙(z=-24 / -8),x 28..64
   const n = new THREE.Mesh(new THREE.BoxGeometry(36, 12, .6), wallMat); n.position.set(46, 6, -24.3);
@@ -643,10 +1155,51 @@ function buildWarehouse() {
   const w1 = new THREE.Mesh(new THREE.BoxGeometry(.6, 12, 6), wallMat); w1.position.set(27.7, 6, -21);
   const w2 = new THREE.Mesh(new THREE.BoxGeometry(.6, 12, 4), wallMat); w2.position.set(27.7, 6, -10);
   const lintel = new THREE.Mesh(new THREE.BoxGeometry(.6, 7.5, 6), wallMat); lintel.position.set(27.7, 8.25, -15);
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(37, .5, 17), matDark); roof.position.set(46, 12.2, -16);
-  [n, s, e, w1, w2, lintel, roof].forEach(m => { m.castShadow = m.receiveShadow = true; wh.add(m); occluders.push(m); });
-  // 内部地坪
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(35.6, 15.4), new THREE.MeshStandardMaterial({ color: 0x3d4046, roughness: .95 }));
+  // 波纹钢屋顶(Saltline corrugated roof;中段留天窗带)
+  const roofMat = new THREE.MeshStandardMaterial({ map: texRib(), color: 0x4a5058, roughness: .75, metalness: .25 });
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(18.5, .5, 17), roofMat); roof.position.set(37.25, 12.2, -16);
+  const roof2 = new THREE.Mesh(new THREE.BoxGeometry(6.5, .5, 17), roofMat); roof2.position.set(60.75, 12.2, -16);
+  // 内部吊灯
+  [[40, -16], [54, -16]].forEach(([x, z]) => {
+    const pl = new THREE.PointLight(0xffd2a0, 2.2, 26, 2); pl.position.set(x, 8.6, z); scene.add(pl);
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffd9a8, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: .8 }));
+    glow.scale.set(1.6, 1.6, 1); glow.position.set(x, 8.4, z); scene.add(glow);
+    // 灯罩(Saltline pendant light)
+    const shade = new THREE.Mesh(new THREE.CylinderGeometry(.06, .5, .4, 12, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0x22262c, roughness: .7, metalness: .3, side: THREE.DoubleSide }));
+    shade.position.set(x, 9.0, z); wh.add(shade);
+    const bulb = new THREE.Mesh(new THREE.CircleGeometry(.34, 12),
+      new THREE.MeshBasicMaterial({ color: 0xffe2b8 }));
+    bulb.rotation.x = Math.PI / 2; bulb.position.set(x, 8.82, z); wh.add(bulb);
+  });
+  // 天窗带:屋顶东侧缺口 + 发光内衬(白天花透光,夜里映城市光)
+  const skyMat = new THREE.MeshBasicMaterial({ color: 0x3a4756 });
+  const sky1 = new THREE.Mesh(new THREE.PlaneGeometry(11, 6), skyMat);
+  sky1.rotation.x = Math.PI / 2; sky1.position.set(52, 11.9, -16); wh.add(sky1);
+  // 通风百叶(东墙内衬两块)
+  const louverMat = new THREE.MeshStandardMaterial({ map: texLouver(), roughness: .8, metalness: .2 });
+  [[-19.6, 6.4], [-12.4, 3.2]].forEach(([dz, dh]) => {
+    const lv = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 2.4), louverMat);
+    lv.rotation.y = -Math.PI / 2; lv.position.set(63.9, dh, dz);
+    wh.add(lv);
+  });
+  // 屋顶旋转排风扇(Saltline roof fan 1.7 rad/s)
+  const fanHub = new THREE.Mesh(new THREE.CylinderGeometry(.28, .28, .3, 10), matSteel);
+  fanHub.position.set(56.5, 12.75, -16); wh.add(fanHub);
+  const fan = new THREE.Group(); fan.position.set(56.5, 12.6, -16);
+  for (let i = 0; i < 4; i++) {
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(1.7, .04, .34), matSteel);
+    blade.position.x = 1.0;
+    const pivot = new THREE.Group();
+    pivot.rotation.y = i * Math.PI / 2 + .4;
+    pivot.add(blade);
+    fan.add(pivot);
+  }
+  wh.add(fan);
+  spinners.push({ obj: fan, speed: 1.7 });
+  [n, s, e, w1, w2, lintel, roof, roof2].forEach(m => { m.castShadow = m.receiveShadow = true; wh.add(m); occluders.push(m); });
+  // 内部环氧地坪:通道划线 + 大字 stencil + 油渍
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(35.6, 15.4), new THREE.MeshStandardMaterial({ map: texEpoxy(), roughness: .55, metalness: .05 }));
   floor.rotation.x = -Math.PI / 2; floor.position.set(46, .02, -16); floor.receiveShadow = true;
   wh.add(floor);
   // 卷帘门装饰(南墙)
@@ -662,12 +1215,6 @@ function buildWarehouse() {
   [[36, -21, 2], [56, -10, 1], [35, -11, 1], [58, -20, 2]].forEach(([x, z, lv]) => {
     for (let k = 0; k < lv; k++) solidBox(1.5, 1.5, 1.5, matWood, x + rand(-.1, .1), .78 + 1.52 * k, z, { occ: k === 0 });
     addCollider(x, z, .85, .85);
-  });
-  // 内部吊灯
-  [[40, -16], [54, -16]].forEach(([x, z]) => {
-    const pl = new THREE.PointLight(0xffd2a0, 20, 26, 2); pl.position.set(x, 8.6, z); scene.add(pl);
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffd9a8, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: .8 }));
-    glow.scale.set(1.6, 1.6, 1); glow.position.set(x, 8.4, z); scene.add(glow);
   });
 }
 
@@ -698,31 +1245,50 @@ function buildCrane(cx, cz) {
   hangC.position.set(cx, 3.7, cz - 1); hangC.castShadow = true; g.add(hangC);
   const warn = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff4040, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: .8, fog: false }));
   warn.scale.set(2.4, 2.4, 1); warn.position.set(cx, 22.8, cz + 9); g.add(warn);
+  // —— Saltline 融合:塔顶旋转雷达 + 塔身铭牌(SALTLINE 04 → 几猫港机) ——
+  const radar = new THREE.Mesh(new THREE.BoxGeometry(1.9, .14, .34), matSteel);
+  radar.position.set(cx, 22.7, cz + 9); g.add(radar);
+  spinners.push({ obj: radar, speed: 1.9 });
+  const tag = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 1.1),
+    new THREE.MeshBasicMaterial({ map: texStencil('几猫港机', 'JIMAO PORT CRANE · JC-04', 'rgba(214,206,170,.85)'), transparent: true }));
+  tag.position.set(cx - 1.56, 21.1, cz + 9); tag.rotation.y = -Math.PI / 2;
+  g.add(tag);
   worldGroup.add(g);
 }
 
 /* 货轮 */
-let navLight;
+let navLight, shipGrp;
 function buildShip() {
+  shipGrp = new THREE.Group();
   const hullMat = new THREE.MeshStandardMaterial({ color: 0x20242b, roughness: .6, metalness: .3 });
   const hull = new THREE.Mesh(new THREE.BoxGeometry(58, 7, 15), hullMat);
   hull.position.set(2, 4, -97); hull.castShadow = true;
-  worldGroup.add(hull); occluders.push(hull); addCollider(2, -97, 29, 7.5);
+  shipGrp.add(hull); occluders.push(hull); addCollider(2, -97, 29, 7.5);
   const stripe = new THREE.Mesh(new THREE.BoxGeometry(58.6, .9, 15.6), new THREE.MeshStandardMaterial({ color: 0x5e2f23, roughness: .8 }));
-  stripe.position.set(2, 1.1, -97); worldGroup.add(stripe);
+  stripe.position.set(2, 1.1, -97); shipGrp.add(stripe);
   const deckMat = new THREE.MeshStandardMaterial({ color: 0x30353d, roughness: .9 });
   const deck = new THREE.Mesh(new THREE.BoxGeometry(57, .4, 14.4), deckMat);
-  deck.position.set(2, 7.6, -97); worldGroup.add(deck);
+  deck.position.set(2, 7.6, -97); shipGrp.add(deck);
   const bridge = new THREE.Mesh(new THREE.BoxGeometry(7, 9, 12), new THREE.MeshStandardMaterial({ map: texWindows(), emissive: 0xffd9a0, emissiveMap: texWindows(), emissiveIntensity: 1.5, roughness: .7, color: 0x2a2f38 }));
   bridge.position.set(20, 12.1, -100); bridge.castShadow = true;
-  worldGroup.add(bridge); occluders.push(bridge);
+  shipGrp.add(bridge); occluders.push(bridge);
   // 甲板集装箱
   [[-14, 8.8, -99, 0], [-14, 11.4, -99, 1], [2, 8.8, -99, 2], [2, 8.8, -95, 4], [18, 8.8, -97, 3], [-4, 8.8, -97, 5]].forEach(([x, y, z, ci]) => {
     const c = new THREE.Mesh(new THREE.BoxGeometry(6, 2.6, 2.6), matContainer);
-    c.position.set(x, y, z); c.castShadow = true; worldGroup.add(c);
+    c.position.set(x, y, z); c.castShadow = true; shipGrp.add(c);
   });
+  // —— Saltline 融合:舷名(KITTIWAKE → 夜鸥号)+ 桅杆 + 旋转雷达 ——
+  const name = new THREE.Mesh(new THREE.PlaneGeometry(17, 4.25),
+    new THREE.MeshBasicMaterial({ map: texStencil('夜鸥号', 'JIMAO LINE · NIGHT GULL', 'rgba(222,228,234,.85)'), transparent: true }));
+  name.position.set(2, 4.9, -89.4); shipGrp.add(name);
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(.09, .14, 3.6, 6), matSteel);
+  mast.position.set(20, 19.3, -100); shipGrp.add(mast);
+  const shipRadar = new THREE.Mesh(new THREE.BoxGeometry(2.3, .16, .36), matSteel);
+  shipRadar.position.set(20, 21.2, -100); shipGrp.add(shipRadar);
+  spinners.push({ obj: shipRadar, speed: -1.9 });
+  worldGroup.add(shipGrp);
   navLight = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff4040, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-  navLight.scale.set(3, 3, 1); navLight.position.set(20, 17.4, -100);
+  navLight.scale.set(3, 3, 1); navLight.position.set(20, 21.1, -100);
   scene.add(navLight);
   // 登船舷梯
   const ramp = new THREE.Mesh(new THREE.BoxGeometry(2.2, .14, 7.4), matSteel);
@@ -914,15 +1480,22 @@ function buildRelays() {
     ant.position.set(.12, 1.95, 0); g.add(ant);
     const ring = new THREE.Mesh(new THREE.TorusGeometry(1.05, .028, 8, 40), new THREE.MeshBasicMaterial({ color: 0x36e0ff, transparent: true, opacity: .8, blending: THREE.AdditiveBlending, depthWrite: false }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = .18; g.add(ring);
-    const light = new THREE.PointLight(0x36e0ff, 9, 15, 2);
+    const light = new THREE.PointLight(0x36e0ff, 1.8, 15, 2);
     light.position.y = 1.6; g.add(light);
     const labelSpr = new THREE.Sprite(new THREE.SpriteMaterial({ map: texLabel(d.label, 'rgba(89,215,255,.9)'), transparent: true, fog: false }));
     labelSpr.scale.set(2.6, .82, 1); labelSpr.position.y = 2.55; g.add(labelSpr);
+    // —— Saltline 融合:顶部双转子轴(切断时角速度弹簧归零,对照原作 relay_node) ——
+    const rotor = new THREE.Group(); rotor.position.y = 1.62;
+    const bar1 = new THREE.Mesh(new THREE.BoxGeometry(.62, .045, .07), matSteel);
+    const bar2 = new THREE.Mesh(new THREE.BoxGeometry(.62, .045, .07), matSteel);
+    bar2.rotation.y = Math.PI / 2;
+    rotor.add(bar1, bar2);
+    g.add(rotor);
     g.position.set(d.x, 0, d.z);
     worldGroup.add(g);
     occluders.push(pedestal);
     addCollider(d.x, d.z, .45, .45);
-    relays.push({ ...d, idx, group: g, ring, light, strip, done: false, progress: 0 });
+    relays.push({ ...d, idx, group: g, ring, light, strip, rotor, rotorV: 6, cutT: -1, done: false, progress: 0 });
   });
 }
 
@@ -935,7 +1508,7 @@ function buildBeacon() {
   pillar.position.y = 13; beacon.add(pillar);
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0x52e09a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: .9 }));
   glow.scale.set(4.5, 4.5, 1); glow.position.y = 1.2; beacon.add(glow);
-  beaconLight = new THREE.PointLight(0x52e09a, 22, 26, 2);
+  beaconLight = new THREE.PointLight(0x52e09a, 10, 26, 2);
   beaconLight.position.y = 1.6; beacon.add(beaconLight);
   beaconLabel = new THREE.Sprite(new THREE.SpriteMaterial({ map: texLabel('四号泊位 · 登船点', 'rgba(82,224,154,.95)'), transparent: true, fog: false }));
   beaconLabel.scale.set(3.4, 1.06, 1); beaconLabel.position.y = 3; beacon.add(beaconLabel);
@@ -1024,6 +1597,18 @@ class Enemy {
     const mark = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff7040, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
     mark.scale.set(.55, .55, 1); mark.position.y = 2.05; mark.visible = false;
     this.mark = mark;
+    // 头顶血条:受击后显示 4s 并淡出,满血/死亡/被墙遮挡时不可见
+    this.hpCv = document.createElement('canvas');
+    this.hpCv.width = 96; this.hpCv.height = 12;
+    this.hpTex = new THREE.CanvasTexture(this.hpCv);
+    this.hpTex.colorSpace = THREE.SRGBColorSpace;
+    this.hpBar = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.hpTex, transparent: true, depthWrite: false, fog: false }));
+    this.hpBar.scale.set(.8, .1, 1);
+    this.hpBar.position.y = 1.72;
+    this.hpBar.visible = false;
+    this.hpBar.raycast = () => {}; // 血条不参与弹道:避免挡住对头部/躯干的命中
+    this.hpBarT = 0;
+    g.add(this.hpBar);
     g.add(torso, head, helmet, this.legL, this.legR, armL, armR, gun, mark);
     g.traverse(o => {
       if (o.isMesh && !o.userData.enemy) o.userData = { enemy: this, part: 'body' };
@@ -1042,6 +1627,8 @@ class Enemy {
     this.wpIdx = 0; this.fireT = rand(.5, 1.4);
     this.flashT = 0; this.flash.visible = false;
     this.mark.visible = false;
+    this.hpBarT = 0; this.hpBar.visible = false;
+    this.drawHpBar();
     this.matBody.emissive.setHex(0x000000);
   }
   eyePos(v) { return v.set(this.pos.x, 1.45, this.pos.z); }
@@ -1074,12 +1661,29 @@ class Enemy {
     this.matBody.emissive.setHex(0x881414);
     this.hearNoise(player.pos);
     spawnSparks(point, 4, 0xc03040);
+    this.hpBarT = 4;
+    this.hpBar.visible = this.hp > 0;
+    this.drawHpBar();
     if (this.hp <= 0) this.die();
     return this.dead;
+  }
+  drawHpBar() {
+    const g2 = this.hpCv.getContext('2d');
+    const f = Math.max(0, this.hp) / 100;
+    g2.clearRect(0, 0, 96, 12);
+    g2.fillStyle = 'rgba(5,8,12,.82)';
+    g2.beginPath(); g2.roundRect ? g2.roundRect(0, 0, 96, 12, 5) : g2.rect(0, 0, 96, 12); g2.fill();
+    const w = Math.max(0, 92 * f);
+    if (w > 2) {
+      g2.fillStyle = f > .6 ? '#52e09a' : f > .3 ? '#ffb54d' : '#ff5a52';
+      g2.beginPath(); g2.roundRect ? g2.roundRect(2, 2, w, 8, 3.5) : g2.rect(2, 2, w, 8); g2.fill();
+    }
+    this.hpTex.needsUpdate = true;
   }
   die() {
     this.dead = true; this.deadT = 0;
     this.mark.visible = false;
+    this.hpBar.visible = false;
     game.kills++;
     AudioFX.tick(true);
     showHitmark(true);
@@ -1094,7 +1698,7 @@ class Enemy {
     if (!hit) { _v2.x += rand(-1.7, 1.7); _v2.y += rand(-.5, 1.1); _v2.z += rand(-1.7, 1.7); }
     this.gunTip.getWorldPosition(_v1);
     spawnTracer(_v1, _v2, 0xffa060);
-    if (hit) playerDamage(rand(7, 13) * diff.dmg);
+    if (hit) playerDamage(rand(7, 13) * diff.dmg, this.pos);
   }
   update(dt) {
     if (this.dead) {
@@ -1108,6 +1712,12 @@ class Enemy {
     if (this.flashT > 0) {
       this.flashT -= dt;
       if (this.flashT <= 0) { this.flash.visible = false; this.matBody.emissive.setHex(0x000000); }
+    }
+    // 血条淡出:受击后 4s 开始隐去,最后 1.2s 渐隐
+    if (this.hpBarT > 0) {
+      this.hpBarT -= dt;
+      if (this.hpBarT <= 0 || this.hp >= 100) { this.hpBar.visible = false; this.hpBarT = 0; }
+      else { this.hpBar.visible = true; this.hpBar.material.opacity = Math.min(1, this.hpBarT / 1.2); }
     }
     // 感知(错峰)
     this.perceiveT -= dt;
@@ -1177,6 +1787,682 @@ const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vect
 function buildEnemies() {
   ENEMY_DEFS.forEach((d, i) => enemies.push(new Enemy(d, i)));
 }
+
+/* ============================================================
+   Saltline 逆向融合 · 波次增援系统
+   每切断一处中继,港区主控「绫」反手放出一波机器:锈犬巡地、夜鸥巡天。
+   出生点远离玩家、错峰进场、场上总数封顶;来向以罗盘方位大字警告。
+   (对照 Saltline:waves[3] / maxAlive 9 / spawnStagger .85 / spawnFar + h-warn)
+   ============================================================ */
+const WAVE_DEFS = [
+  { dog: 1, gull: 3 },
+  { dog: 2, gull: 3 },
+  { dog: 3, gull: 4 },
+];
+const WAVE_MAX_ALIVE = 6;        // 动态增援同时在场上限(只数增援;Saltline 的 maxAlive 9 对应其小巡逻量)
+const WAVE_STAGGER = .85;        // 出生间隔(秒)
+const WAVE_SPAWN_MIN_DIST = 26;  // 出生点离玩家的最小距离
+const WAVE_HOT_TIME = 30;        // 波次热度:冷却期内不再触发追兵
+const DIR8 = ['北', '东北', '东', '东南', '南', '西南', '西', '西北'];
+const waveState = { queue: [], waveHot: 0, pursuitT: 0, pursuitLeft: 0 };
+let waveSpawnTotal = 0;          // 本局动态增援总数(结算"击倒敌人"分母)
+
+/* 点射令牌:同时最多 2 组 burst 在打,防止增援齐射秒人(对照 Saltline token 制) */
+let burstTokens = 0;
+function tryAcquireBurst() {
+  if (burstTokens >= 2) return false;
+  burstTokens++;
+  return true;
+}
+function releaseBurst() { burstTokens = Math.max(0, burstTokens - 1); }
+
+/* 出生点采样:离玩家足够远、不卡进碰撞体、不占中继/撤离点 */
+function waveSpawnSpot() {
+  for (let i = 0; i < 50; i++) {
+    const x = rand(-73, 73), z = rand(-77, 61);
+    if (Math.hypot(x - player.pos.x, z - player.pos.z) < WAVE_SPAWN_MIN_DIST) continue;
+    if (Math.hypot(x - EXTRACT.x, z - EXTRACT.z) < 12) continue;
+    if (relays.some(r => !r.done && Math.hypot(x - r.x, z - r.z) < 10)) continue;
+    if (colliders.some(b => x > b.x0 - 1.6 && x < b.x1 + 1.6 && z > b.z0 - 1.6 && z < b.z1 + 1.6)) continue;
+    return { x, z };
+  }
+  return { x: rand(-60, 60), z: rand(-70, 55) }; // 兜底:可能近了点,总好过卡死
+}
+function aliveEnemyCount() {
+  let n = 0;
+  for (const e of enemies) if (!e.dead && e.dynamic) n++;
+  return n;
+}
+/* 触发一波增援:按阵容排出生队列,大字警告报来向 */
+function triggerWave(idx) {
+  const def = WAVE_DEFS[Math.min(idx, WAVE_DEFS.length - 1)];
+  const roster = [];
+  for (let i = 0; i < def.gull; i++) roster.push('gull');
+  for (let i = 0; i < def.dog; i++) roster.splice(Math.min(roster.length, 1 + i * 2), 0, 'dog');
+  let ax = 0, az = 0;
+  roster.forEach((type, i) => {
+    const p = waveSpawnSpot();
+    ax += p.x; az += p.z;
+    waveState.queue.push({ type, x: p.x, z: p.z, at: game.elapsed + 1.6 + i * WAVE_STAGGER, tries: 0 });
+  });
+  waveState.waveHot = WAVE_HOT_TIME;
+  // 来向:出生点质心相对玩家的罗盘方位(Saltline "Contact — NORTH-EAST" 的几猫版)
+  const deg = (Math.atan2(ax - player.pos.x, -(az - player.pos.z)) * 180 / Math.PI + 360) % 360;
+  showWarn('敌影 · ' + DIR8[Math.round(deg / 45) % 8]);
+  AudioFX.warn();
+  say('指挥中心', WAVE_LINES[Math.min(idx, WAVE_LINES.length - 1)], 4.6);
+}
+/* 追兵:全部中继切断后的撤退压力(Saltline:pursuitEvery 7s × 5 次,60% 夜鸥,alive<4 才补) */
+function updatePursuit(dt) {
+  if (!game.extract || waveState.pursuitLeft <= 0) return;
+  waveState.pursuitT -= dt;
+  if (waveState.pursuitT > 0 || waveState.waveHot > 0) return;
+  if (aliveEnemyCount() >= 4) return;
+  waveState.pursuitT = 7;
+  waveState.pursuitLeft--;
+  const p = waveSpawnSpot();
+  waveState.queue.push({
+    type: Math.random() < .6 ? 'gull' : 'dog',
+    x: p.x, z: p.z, at: game.elapsed + .9, tries: 0,
+  });
+  waveState.waveHot = 12;
+}
+/* 出生队列:到点且场上未满才放行,卡碰撞体重采样(最多重试 6 次) */
+function updateWaveQueue(dt) {
+  waveState.waveHot = Math.max(0, waveState.waveHot - dt);
+  for (let i = waveState.queue.length - 1; i >= 0; i--) {
+    const q = waveState.queue[i];
+    if (game.elapsed < q.at) continue;
+    if (aliveEnemyCount() >= WAVE_MAX_ALIVE) { q.at = game.elapsed + 1; continue; }
+    let spot = { x: q.x, z: q.z };
+    if (colliders.some(b => spot.x > b.x0 - 1 && spot.x < b.x1 + 1 && spot.z > b.z0 - 1 && spot.z < b.z1 + 1)) {
+      q.tries++;
+      if (q.tries < 6) { q.at = game.elapsed + 1.5; continue; }
+      spot = waveSpawnSpot();
+    }
+    const e = q.type === 'dog' ? new DogEnemy(spot, enemies.length)
+      : new GullEnemy(spot, enemies.length);
+    enemies.push(e);
+    waveSpawnTotal++;
+    waveState.queue.splice(i, 1);
+  }
+}
+function resetWaves() {
+  waveState.queue.length = 0;
+  waveState.waveHot = 0;
+  waveState.pursuitT = 0;
+  waveSpawnTotal = 0;
+  // 动态增援不参与下一局:整只移除
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    if (enemies[i].dynamic) {
+      enemies[i].dispose();
+      enemies.splice(i, 1);
+    }
+  }
+}
+
+/* ============================================================
+   Saltline 逆向融合 · 新敌人
+   锈犬(地面四足猎犬,近战冲锋) / 夜鸥(飞行侦察机,盘旋射击)
+   对照 Saltline hound/gull:增援出生即搜捕(state alert),犬走地、鸥巡天。
+   ============================================================ */
+
+/* 敌人通用小件:头顶血条 canvas(与巡逻兵同款,缩小版) */
+function makeMiniHpBar(y) {
+  const cv = document.createElement('canvas');
+  cv.width = 96; cv.height = 12;
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const bar = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, fog: false }));
+  bar.scale.set(.7, .09, 1);
+  bar.position.y = y;
+  bar.visible = false;
+  bar.raycast = () => {}; // 血条不参与弹道
+  return { cv, tex, bar };
+}
+function drawMiniHpBar(hp, cv, tex) {
+  const g = cv.getContext('2d');
+  const f = Math.max(0, hp) / 100;
+  g.clearRect(0, 0, 96, 12);
+  g.fillStyle = 'rgba(5,8,12,.82)';
+  g.beginPath(); g.roundRect ? g.roundRect(0, 0, 96, 12, 5) : g.rect(0, 0, 96, 12); g.fill();
+  const w = Math.max(0, 92 * f);
+  if (w > 2) {
+    g.fillStyle = f > .6 ? '#52e09a' : f > .3 ? '#ffb54d' : '#ff5a52';
+    g.beginPath(); g.roundRect ? g.roundRect(2, 2, w, 8, 3.5) : g.rect(2, 2, w, 8); g.fill();
+  }
+  tex.needsUpdate = true;
+}
+
+/* ---------- 锈犬:「锈锚」的四足看门犬,便宜、快、咬人疼 ---------- */
+class DogEnemy {
+  constructor(spot, idx) {
+    this.idx = idx;
+    this.dynamic = true;
+    this.spawn = { x: spot.x, z: spot.z };
+    this.pos = new THREE.Vector3(spot.x, 0, spot.z);
+    this.yaw = 0;
+    this.hp = 120; this.dead = false; this.deadT = 0;
+    this.state = 'hunt';                    // 增援出生即搜捕(Saltline: alert + target)
+    this.alerted = true;
+    this.lastSeen = player.pos.clone();
+    this.lostT = 0; this.searchT = 0;
+    this.biteT = rand(.8, 1.6);             // 咬合冷却
+    this.windT = 0;                         // 咬合蓄力(Saltline lunge wind .28s)
+    this.coolT = rand(1.4, 2.4);            // 点射冷却(Saltline 1.8-3)
+    this.teleT = 0;                         // 开火预警(Saltline telegraph .5s)
+    this.burstLeft = 0; this.burstShotT = 0; this.hasToken = false;
+    this.mFlashT = 0;                       // 炮口焰余时
+    this.perceiveT = Math.random() * .15;
+    this.canSee = false;
+    this.walkT = rand(0, 9); this.flashT = 0; this.hpBarT = 0;
+    this.buildMesh();
+  }
+  buildMesh() {
+    const g = new THREE.Group();
+    const matBody = new THREE.MeshStandardMaterial({ color: 0x4a4438, roughness: .75, metalness: .35 });
+    const matDark2 = new THREE.MeshStandardMaterial({ color: 0x171b21, roughness: .85, metalness: .3 });
+    this.matBody = matBody;
+    // 躯干:低矮楔形装甲盒
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(.62, .4, 1.02), matBody);
+    torso.position.y = .52; torso.castShadow = true;
+    torso.userData = { enemy: this, part: 'body' };
+    // 背脊天线簇(轮廓辨识点)
+    for (let i = 0; i < 3; i++) {
+      const ant = new THREE.Mesh(new THREE.CylinderGeometry(.012, .012, .22, 5), matDark2);
+      ant.position.set(-.14 + i * .14, .8, -.18 + i * .2);
+      g.add(ant);
+    }
+    // 头部:斜楔 + 红色目镜条(弱点,爆头 2.4x;预警时增亮)
+    const head = new THREE.Group(); head.position.set(0, .5, .62);
+    const skull = new THREE.Mesh(new THREE.BoxGeometry(.34, .26, .4), matBody);
+    skull.castShadow = true; skull.userData = { enemy: this, part: 'head' };
+    const eyeMat = new THREE.MeshStandardMaterial({ color: 0x111418, emissive: 0xff4030, emissiveIntensity: 2.4, roughness: .4 });
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(.26, .05, .04), eyeMat);
+    eye.position.set(0, .04, .21);
+    this.eyeMat = eyeMat;
+    head.add(skull, eye);
+    // 背部炮塔:小口径机枪 + 枪口焰(对照 Saltline hound 的 back turret)
+    const turret = new THREE.Group(); turret.position.set(0, .78, -.08);
+    const tBase = new THREE.Mesh(new THREE.BoxGeometry(.2, .12, .26), matDark2);
+    tBase.castShadow = true; tBase.userData = { enemy: this, part: 'body' };
+    const barrel = new THREE.Mesh(new THREE.BoxGeometry(.05, .05, .44), matDark2);
+    barrel.position.set(0, .05, .1); barrel.userData = { enemy: this, part: 'body' };
+    this.gunTip = new THREE.Object3D(); this.gunTip.position.set(0, .05, .34);
+    const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTex, color: 0xffc070, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+    flash.scale.set(.34, .34, 1); flash.visible = false;
+    this.flash = flash;
+    this.gunTip.add(flash);
+    turret.add(tBase, barrel, this.gunTip);
+    this.turret = turret;
+    // 四条腿:成对对摆(小跑)
+    const legGeo = new THREE.BoxGeometry(.11, .44, .11);
+    this.legs = [];
+    [[-.22, .3], [.22, .3], [-.22, -.3], [.22, -.3]].forEach(([x, z], i) => {
+      const lg = new THREE.Group();
+      lg.position.set(x, .4, z);
+      const m = new THREE.Mesh(legGeo, matDark2);
+      m.position.y = -.2; m.castShadow = true;
+      m.userData = { enemy: this, part: 'body' };
+      lg.add(m);
+      this.legs.push(lg); g.add(lg);
+    });
+    // 头顶血条 + 交战标记
+    const hp = makeMiniHpBar(1.1);
+    this.hpCv = hp.cv; this.hpTex = hp.tex; this.hpBar = hp.bar;
+    g.add(this.hpBar);
+    const mark = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff7040, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+    mark.scale.set(.5, .5, 1); mark.position.y = 1.3; mark.visible = false;
+    this.mark = mark;
+    g.add(this.mark);
+    g.add(torso, head, turret);
+    g.traverse(o => { if (o.isMesh && !o.userData.enemy) o.userData = { enemy: this, part: 'body' }; });
+    g.position.copy(this.pos);
+    this.group = g;
+    this.head = head;
+    enemyRoot.add(g);
+  }
+  dispose() {
+    enemyRoot.remove(this.group);
+    this.group.traverse(o => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) {
+        (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { if (m.map) m.map.dispose(); m.dispose(); });
+      }
+    });
+  }
+  eyePos(v) { return v.set(this.pos.x, .62, this.pos.z); }
+  losToPlayer(dist) {
+    this.eyePos(_v1);
+    _v2.set(player.pos.x, player.pos.y + player.eyeH * .9, player.pos.z);
+    const dir = _v3.subVectors(_v2, _v1);
+    const d = dir.length();
+    if (d > dist) return false;
+    dir.normalize();
+    losRay.set(_v1, dir);
+    losRay.far = d - .4;
+    return losRay.intersectObjects(occluders, false).length === 0;
+  }
+  hearNoise(pos) {
+    if (this.dead) return;
+    this.alerted = true;
+    this.lastSeen.copy(pos);
+    if (this.state === 'patrol') this.state = 'hunt';
+  }
+  damage(amount, part, point) {
+    if (this.dead) return;
+    this.hp -= part === 'head' ? Math.round(amount * 2.4) : amount;
+    this.flashT = .16;
+    this.matBody.emissive.setHex(0x881414);
+    this.hearNoise(player.pos);
+    spawnSparks(point, 4, 0xc03040);
+    this.hpBarT = 4;
+    this.hpBar.visible = this.hp > 0;
+    drawMiniHpBar(this.hp, this.hpCv, this.hpTex);
+    if (this.hp <= 0) this.die();
+    return this.dead;
+  }
+  die() {
+    this.dead = true; this.deadT = 0;
+    this.mark.visible = false;
+    this.hpBar.visible = false;
+    if (this.hasToken) { releaseBurst(); this.hasToken = false; }
+    this.burstLeft = 0; this.teleT = 0; this.windT = 0;
+    game.kills++;
+    AudioFX.tick(true);
+    showHitmark(true);
+  }
+  /* 点射三连发:令牌 → 预警 → burst(对照 Saltline hound burst 4 @0.11s,这里 3 发) */
+  updateBurst(dt) {
+    if (this.burstLeft > 0) {
+      this.burstShotT -= dt;
+      if (this.burstShotT <= 0) {
+        this.fireBolt();
+        this.burstShotT = .11;
+        if (--this.burstLeft <= 0) {
+          if (this.hasToken) { releaseBurst(); this.hasToken = false; }
+          this.coolT = rand(1.8, 3) * diff.rof;
+        }
+      }
+      return;
+    }
+    if (this.teleT > 0) {
+      this.teleT -= dt;
+      if (this.teleT <= 0) {
+        if (this.hasToken) { this.burstLeft = 3; this.burstShotT = 0; }
+        else this.coolT = .5; // 没抢到令牌:稍后再试
+      }
+      return;
+    }
+    this.coolT -= dt;
+    if (this.coolT <= 0) {
+      if (tryAcquireBurst()) { this.hasToken = true; this.teleT = .5; AudioFX.tele(); }
+      else this.coolT = .5;
+    }
+  }
+  /* 蓄力撕咬:0.28s 蓄力(目镜增亮)后一口 9-14 */
+  updateBite(dt) {
+    if (this.windT > 0) {
+      this.windT -= dt;
+      if (this.windT <= 0) {
+        AudioFX.bite();
+        playerDamage(rand(9, 14) * diff.dmg, this.pos);
+        this.lungeT = .22;
+        this.biteT = rand(2.6, 3.5) * diff.rof;
+      }
+      return;
+    }
+    this.biteT -= dt;
+    if (this.biteT <= 0 && this.burstLeft <= 0 && this.teleT <= 0) {
+      this.windT = .28;
+      AudioFX.tele();
+    }
+  }
+  fireBolt() {
+    const d = this.pos.distanceTo(player.pos);
+    AudioFX.enemyShot(d);
+    this.mFlashT = .055;
+    const hitChance = clamp(.34 - d * .007, .08, .34);
+    const hit = Math.random() < hitChance;
+    _v2.set(player.pos.x, player.pos.y + player.eyeH * .82, player.pos.z);
+    if (!hit) { _v2.x += rand(-1.7, 1.7); _v2.y += rand(-.5, 1.1); _v2.z += rand(-1.7, 1.7); }
+    this.gunTip.getWorldPosition(_v1);
+    spawnTracer(_v1, _v2, 0xffa060);
+    if (hit) playerDamage(rand(4, 6) * diff.dmg, this.pos);
+  }
+  update(dt) {
+    if (this.dead) {
+      // 死亡:侧翻 + 沉降,然后留在原地当掩体装饰
+      this.deadT += dt;
+      const t = Math.min(1, this.deadT / .5);
+      this.group.rotation.z = (this.idx % 2 ? 1 : -1) * 1.35 * t;
+      this.group.position.y = -.16 * t;
+      if (this.flashT > 0) { this.flashT -= dt; if (this.flashT <= 0) this.matBody.emissive.setHex(0x000000); }
+      return;
+    }
+    if (this.flashT > 0) {
+      this.flashT -= dt;
+      if (this.flashT <= 0) this.matBody.emissive.setHex(0x000000);
+    }
+    if (this.mFlashT > 0) { this.mFlashT -= dt; if (this.mFlashT <= 0) this.flash.visible = false; }
+    // 预警发光:目镜在 telegraph/蓄力/点射期间增亮(Saltline flare)
+    const hot = this.teleT > 0 || this.windT > 0 || this.burstLeft > 0;
+    this.eyeMat.emissiveIntensity = hot ? 6 : 2.4;
+    if (this.hpBarT > 0) {
+      this.hpBarT -= dt;
+      if (this.hpBarT <= 0 || this.hp >= 100) { this.hpBar.visible = false; this.hpBarT = 0; }
+      else { this.hpBar.visible = true; this.hpBar.material.opacity = Math.min(1, this.hpBarT / 1.2); }
+    }
+    // 感知:贴地视野窄但听觉极灵,近了闭眼也知道你在哪
+    this.perceiveT -= dt;
+    if (this.perceiveT <= 0) {
+      this.perceiveT = .22 + (this.idx % 5) * .02;
+      const d = this.pos.distanceTo(player.pos);
+      const detect = (this.alerted ? 40 : 22) * diff.vision;
+      if (d < detect && !player.dead) {
+        _v1.subVectors(player.pos, this.pos).normalize();
+        const facing = _v2.set(Math.sin(this.group.rotation.y), 0, Math.cos(this.group.rotation.y));
+        const inFov = this.alerted ? true : _v1.dot(facing) > .1;
+        this.canSee = inFov && this.losToPlayer(detect);
+        if (this.canSee) {
+          this.lastSeen.copy(player.pos);
+          if (this.state === 'hunt' && d < 14) AudioFX.dog(); // 近距离嗅到猎物:吠叫
+          this.state = 'combat'; this.lostT = 0;
+        }
+      } else this.canSee = false;
+      if (this.state === 'combat' && !this.canSee) {
+        this.lostT += .22;
+        if (this.lostT > 2.6) this.state = 'hunt';
+      }
+    }
+    // 行为:战斗态直线冲锋,贴近撕咬
+    let mvx = 0, mvz = 0, speed = 0;
+    if (this.state === 'hunt') {
+      const dx = this.lastSeen.x - this.pos.x, dz = this.lastSeen.z - this.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 1.2) { this.searchT += dt; if (this.searchT > 2.4) { this.searchT = 0; this.state = 'patrol'; this.alerted = false; } }
+      else { mvx = dx / d; mvz = dz / d; speed = 3.4; }
+    } else if (this.state === 'combat') {
+      const dx = player.pos.x - this.pos.x, dz = player.pos.z - this.pos.z;
+      const d = Math.hypot(dx, dz);
+      this.yaw = Math.atan2(dx, dz);
+      if (d > 1.55) { mvx = dx / d; mvz = dz / d; speed = 5.1; }  // 冲锋:全游戏最快
+      // 点射:冷却 → 预警(目镜增亮 + 提示音) → 三连发(令牌制防齐射)
+      if (this.canSee && d < 30 && d > 2.2) this.updateBurst(dt);
+      // 撕咬:近身蓄力 0.28s(目镜增亮),然后咬
+      if (d < 1.55) this.updateBite(dt);
+    }
+    if (speed > 0) {
+      slideMove(this.pos, mvx * speed * dt, mvz * speed * dt, .32);
+      this.yaw = Math.atan2(mvx, mvz);
+      this.walkT += dt * speed * 3.2;
+    } else this.walkT *= .9;
+    this.group.position.set(this.pos.x, Math.abs(Math.sin(this.walkT)) * .03, this.pos.z);
+    let dy = this.yaw - this.group.rotation.y;
+    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    this.group.rotation.y += dy * Math.min(1, dt * 10);
+    // 四腿小跑:对角同步
+    const sw = Math.sin(this.walkT) * .5 * (speed > 0 ? 1 : 0);
+    this.legs[0].rotation.x = sw; this.legs[3].rotation.x = sw;
+    this.legs[1].rotation.x = -sw; this.legs[2].rotation.x = -sw;
+    // 咬合前扑:整体沿朝向点头
+    if (this.lungeT > 0) {
+      this.lungeT -= dt;
+      this.head.position.z = .62 + Math.sin((1 - this.lungeT / .22) * Math.PI) * .18;
+    } else this.head.position.z = .62;
+    this.mark.visible = this.state === 'combat';
+  }
+}
+
+/* ---------- 夜鸥:港区上空的侦察机,像海鸥一样盘旋,像麻雀一样烦人 ---------- */
+class GullEnemy {
+  constructor(spot, idx) {
+    this.idx = idx;
+    this.dynamic = true;
+    this.spawn = { x: spot.x, z: spot.z };
+    this.pos = new THREE.Vector3(spot.x, 3.1, spot.z);
+    this.yaw = rand(0, 6.3);
+    this.hp = 45; this.dead = false; this.deadT = 0; this.vy = 0;
+    this.state = 'hunt';
+    this.alerted = true;
+    this.lastSeen = player.pos.clone();
+    this.lostT = 0;
+    this.orbitR = rand(13, 19);           // 盘旋半径
+    this.orbitDir = Math.random() < .5 ? 1 : -1;
+    this.orbitT = rand(3.5, 6.5);         // 换半径/换向周期
+    this.coolT = rand(1.2, 2.4);          // 点射冷却(Saltline 1.9-3.3)
+    this.teleT = 0;                       // 开火预警(Saltline telegraph .55s)
+    this.burstLeft = 0; this.burstShotT = 0; this.hasToken = false;
+    this.exploded = false;                // 坠机是否已爆炸
+    this.perceiveT = Math.random() * .15;
+    this.canSee = false;
+    this.walkT = rand(0, 9); this.flashT = 0; this.hpBarT = 0;
+    this.buildMesh();
+  }
+  buildMesh() {
+    const g = new THREE.Group();
+    const matBody = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, roughness: .55, metalness: .5 });
+    const matWing = new THREE.MeshStandardMaterial({ color: 0x5d6771, roughness: .6, metalness: .45 });
+    this.matBody = matBody;
+    // 机身:流线胶囊简化体
+    const hull = new THREE.Mesh(new THREE.CapsuleGeometry(.11, .34, 4, 10), matBody);
+    hull.rotation.x = Math.PI / 2; hull.castShadow = true;
+    hull.userData = { enemy: this, part: 'body' };
+    // 前部传感头(弱点;预警时增亮)
+    const sensorMat = new THREE.MeshStandardMaterial({ color: 0x14181d, emissive: 0x59d7ff, emissiveIntensity: 2, roughness: .4 });
+    const sensor = new THREE.Mesh(new THREE.SphereGeometry(.1, 10, 8), sensorMat);
+    sensor.position.z = .3;
+    sensor.userData = { enemy: this, part: 'head' };
+    this.sensorMat = sensorMat;
+    // 双翼:可上下扑动
+    const wingGeo = new THREE.BoxGeometry(.95, .025, .18);
+    this.wingL = new THREE.Group(); this.wingL.position.set(-.12, .02, .02);
+    const wl = new THREE.Mesh(wingGeo, matWing); wl.position.x = -.48; wl.rotation.y = .18; wl.userData = { enemy: this, part: 'body' };
+    this.wingL.add(wl);
+    this.wingR = new THREE.Group(); this.wingR.position.set(.12, .02, .02);
+    const wr = new THREE.Mesh(wingGeo, matWing); wr.position.x = .48; wr.rotation.y = -.18; wr.userData = { enemy: this, part: 'body' };
+    this.wingR.add(wr);
+    // 尾羽 + 警示灯
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(.3, .02, .12), matWing);
+    tail.position.z = -.3; tail.userData = { enemy: this, part: 'body' };
+    const nav = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff5040, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+    nav.scale.set(.3, .3, 1); nav.position.y = .12;
+    // 头顶血条(空中也要能读)
+    const hp = makeMiniHpBar(.5);
+    this.hpCv = hp.cv; this.hpTex = hp.tex; this.hpBar = hp.bar;
+    g.add(this.hpBar);
+    const mark = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff7040, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+    mark.scale.set(.5, .5, 1); mark.position.y = .75; mark.visible = false;
+    this.mark = mark;
+    g.add(this.mark);
+    g.add(hull, sensor, this.wingL, this.wingR, tail, nav);
+    g.traverse(o => { if (o.isMesh && !o.userData.enemy) o.userData = { enemy: this, part: 'body' }; });
+    g.position.copy(this.pos);
+    this.group = g;
+    enemyRoot.add(g);
+  }
+  dispose() {
+    enemyRoot.remove(this.group);
+    this.group.traverse(o => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) {
+        (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { if (m.map) m.map.dispose(); m.dispose(); });
+      }
+    });
+  }
+  eyePos(v) { return v.set(this.pos.x, this.pos.y, this.pos.z); }
+  losToPlayer(dist) {
+    this.eyePos(_v1);
+    _v2.set(player.pos.x, player.pos.y + player.eyeH * .9, player.pos.z);
+    const dir = _v3.subVectors(_v2, _v1);
+    const d = dir.length();
+    if (d > dist) return false;
+    dir.normalize();
+    losRay.set(_v1, dir);
+    losRay.far = d - .3;
+    return losRay.intersectObjects(occluders, false).length === 0;
+  }
+  hearNoise(pos) {
+    if (this.dead) return;
+    this.alerted = true;
+    this.lastSeen.copy(pos);
+    if (this.state === 'patrol') { this.state = 'hunt'; AudioFX.gull(); }
+  }
+  damage(amount, part, point) {
+    if (this.dead) return;
+    this.hp -= part === 'head' ? Math.round(amount * 2.4) : amount;
+    this.flashT = .14;
+    this.matBody.emissive.setHex(0x881414);
+    this.hearNoise(player.pos);
+    spawnSparks(point, 5, 0x40b0d0);
+    this.hpBarT = 4;
+    this.hpBar.visible = this.hp > 0;
+    drawMiniHpBar(this.hp, this.hpCv, this.hpTex);
+    if (this.hp <= 0) this.die();
+    return this.dead;
+  }
+  die() {
+    this.dead = true; this.deadT = 0; this.vy = 0;
+    this.mark.visible = false;
+    this.hpBar.visible = false;
+    if (this.hasToken) { releaseBurst(); this.hasToken = false; }
+    this.burstLeft = 0; this.teleT = 0;
+    game.kills++;
+    AudioFX.tick(true);
+    showHitmark(true);
+  }
+  /* 单发俯射(三连发由 updateBurst 驱动) */
+  fireBolt() {
+    const d = this.pos.distanceTo(player.pos);
+    AudioFX.enemyShot(d);
+    const hitChance = clamp(.26 - d * .004 - (player.moveFactor > .2 ? .08 : 0) - (player.crouch ? .05 : 0), .05, .26);
+    const hit = Math.random() < hitChance;
+    _v2.set(player.pos.x, player.pos.y + player.eyeH * .82, player.pos.z);
+    if (!hit) { _v2.x += rand(-1.9, 1.9); _v2.y += rand(-.6, 1.3); _v2.z += rand(-1.9, 1.9); }
+    spawnTracer(this.pos, _v2, 0x7fdcff);
+    if (hit) playerDamage(rand(5, 7) * diff.dmg, this.pos);
+  }
+  /* 点射控制:令牌 → 预警(传感头增亮) → 三连发 @0.12s(对照 Saltline gull burst 3 @0.12s) */
+  updateBurst(dt) {
+    if (this.burstLeft > 0) {
+      this.burstShotT -= dt;
+      if (this.burstShotT <= 0) {
+        this.fireBolt();
+        this.burstShotT = .12;
+        if (--this.burstLeft <= 0) {
+          if (this.hasToken) { releaseBurst(); this.hasToken = false; }
+          this.coolT = rand(1.9, 3.3) * diff.rof;
+        }
+      }
+      return;
+    }
+    if (this.teleT > 0) {
+      this.teleT -= dt;
+      if (this.teleT <= 0) {
+        if (this.hasToken) { this.burstLeft = 3; this.burstShotT = 0; }
+        else this.coolT = .6;
+      }
+      return;
+    }
+    this.coolT -= dt;
+    if (this.coolT <= 0) {
+      if (tryAcquireBurst()) { this.hasToken = true; this.teleT = .55; AudioFX.tele(); }
+      else this.coolT = .6;
+    }
+  }
+  update(dt) {
+    if (this.dead) {
+      // 坠落:螺旋下降,落地即爆(Saltline:坠机爆炸,近距离受伤)
+      this.deadT += dt;
+      if (!this.exploded) {
+        this.vy += 9.8 * dt;
+        this.pos.y = Math.max(.14, this.pos.y - this.vy * dt);
+        this.group.rotation.z += dt * 7;
+        this.group.rotation.x += dt * 2.2;
+        this.group.position.set(this.pos.x, this.pos.y, this.pos.z);
+        if (this.pos.y <= .15) {
+          this.exploded = true;
+          AudioFX.boom();
+          spawnSparks(this.pos, 14, 0xffa050);
+          if (d2(player.pos, this.pos) < 3.5) playerDamage(25 * diff.dmg, this.pos);
+        }
+      } else if (this.deadT > 5) this.group.visible = false;
+      if (this.flashT > 0) { this.flashT -= dt; if (this.flashT <= 0) this.matBody.emissive.setHex(0x000000); }
+      return;
+    }
+    if (this.flashT > 0) {
+      this.flashT -= dt;
+      if (this.flashT <= 0) this.matBody.emissive.setHex(0x000000);
+    }
+    if (this.hpBarT > 0) {
+      this.hpBarT -= dt;
+      if (this.hpBarT <= 0 || this.hp >= 100) { this.hpBar.visible = false; this.hpBarT = 0; }
+      else { this.hpBar.visible = true; this.hpBar.material.opacity = Math.min(1, this.hpBarT / 1.2); }
+    }
+    // 感知:居高临下,视野最远
+    this.perceiveT -= dt;
+    if (this.perceiveT <= 0) {
+      this.perceiveT = .25 + (this.idx % 4) * .02;
+      const d = this.pos.distanceTo(player.pos);
+      const detect = (this.alerted ? 52 : 30) * diff.vision;
+      if (d < detect && !player.dead) {
+        this.canSee = this.losToPlayer(detect); // 空中无视线锥,全向感知
+        if (this.canSee) {
+          this.lastSeen.copy(player.pos);
+          if (this.state === 'hunt') { this.state = 'combat'; AudioFX.gull(); }
+          this.lostT = 0;
+        }
+      } else this.canSee = false;
+      if (this.state === 'combat' && !this.canSee) {
+        this.lostT += .25;
+        if (this.lostT > 4) this.state = 'hunt';
+      }
+    }
+    // 行为:绕玩家盘旋,交战时收半径俯射
+    this.orbitT -= dt;
+    if (this.orbitT <= 0) {
+      this.orbitT = rand(3.5, 6.5);
+      this.orbitDir = Math.random() < .35 ? -this.orbitDir : this.orbitDir;
+      this.orbitR = clamp(this.orbitR + rand(-4, 4), this.state === 'combat' ? 9 : 13, this.state === 'combat' ? 16 : 20);
+    }
+    const px = player.pos.x, pz = player.pos.z;
+    const dx = this.pos.x - px, dz = this.pos.z - pz;
+    const cur = Math.max(.1, Math.hypot(dx, dz));
+    const ang = Math.atan2(dx, dz) + this.orbitDir * .55 * dt * (this.state === 'combat' ? 1.15 : .8);
+    const wantR = cur + (this.orbitR - cur) * Math.min(1, dt * .8);
+    const nx = px + Math.sin(ang) * wantR, nz = pz + Math.cos(ang) * wantR;
+    const mvx = nx - this.pos.x, mvz = nz - this.pos.z;
+    slideMove(this.pos, mvx, mvz, .3);
+    const hoverY = this.state === 'combat' ? 2.7 : 3.2;
+    this.pos.y = lerp(this.pos.y, hoverY + Math.sin(this.walkT * 1.4) * .3, Math.min(1, dt * 2));
+    this.walkT += dt * 3;
+    // 朝向:面向玩家,机身侧倾随盘旋方向
+    const tdx = px - this.pos.x, tdz = pz - this.pos.z;
+    const ty = Math.atan2(tdx, tdz);
+    let dyy = ty - this.group.rotation.y;
+    dyy = Math.atan2(Math.sin(dyy), Math.cos(dyy));
+    this.group.rotation.y += dyy * Math.min(1, dt * 6);
+    this.group.rotation.z = lerp(this.group.rotation.z, -this.orbitDir * .3, Math.min(1, dt * 3));
+    // 扑翼
+    const flap = Math.sin(this.walkT * 6) * .55;
+    this.wingL.rotation.z = flap; this.wingR.rotation.z = -flap;
+    // 攻击:预警 → 三连发俯射(令牌制防齐射)
+    if (this.canSee && this.state === 'combat' && d2(player.pos, this.pos) < 34) this.updateBurst(dt);
+    // 预警发光:传感头在 telegraph/点射期间增亮(Saltline flare ×3.5)
+    const hot = this.teleT > 0 || this.burstLeft > 0;
+    this.sensorMat.emissiveIntensity = hot ? 5.5 : 2;
+    this.mark.visible = this.state === 'combat';
+    this.group.position.set(this.pos.x, this.pos.y, this.pos.z);
+  }
+}
+function d2(a, b) { return Math.hypot(a.x - b.x, a.z - b.z); }
+
+/* 增援来袭时的无线电(几猫化,对照 Saltline _l.cut/all) */
+const WAVE_LINES = [
+  '「中继瘫痪!「绫」察觉到了——增援正在赶来:锈犬巡地,夜鸥巡天。头顶上的先打掉!」',
+  '「第二波,数量翻倍。夜鸥在高处标你的位置,锈犬会直冲脸——背靠钢箱打!」',
+  '「最后一波,顶住!船已经靠泊,切断声呐里全是金属翅膀——撑住!」',
+];
 
 /* ============================================================
    特效池:火花 / 弹壳 / 曳光 / 枪口焰
@@ -1394,8 +2680,8 @@ let kbLeft = false, kbRight = false, kbUp = false, kbDown = false;
 let reloading = false, reloadT = 0;
 /* 武器系统:步枪(全自动) + 手枪(半自动副武器,Q/1/2 或触屏切换) */
 const WEAPONS = {
-  rifle: { name: '几猫九式·改', magSize: 30, auto: true, dmg: 34, rof: .105, rld: 2.1, mag: 30, reserve: 150 },
-  pistol: { name: '几猫短刃', magSize: 12, auto: false, dmg: 62, rof: .22, rld: 1.5, mag: 12, reserve: 36 },
+  rifle: { name: '几猫九式·改', magSize: 30, auto: true, dmg: 34, rof: .105, rld: 2.1, mag: 30, reserve: 60 },
+  pistol: { name: '几猫短刃', magSize: 12, auto: false, dmg: 62, rof: .22, rld: 1.5, mag: 12, reserve: 12 },
 };
 let curWeapon = 'rifle', prevFiring = false, switchT = -1, gunPistol = null, muzzle2 = null, muzzleFlash2 = null;
 const RELOAD_DUR = 2.1; // 兼容旧引用,实际换弹时长取 WEAPONS[curWeapon].rld
@@ -1410,6 +2696,8 @@ raycaster.camera = camera; // Sprite.raycast 需要引用相机,否则 intersect
 const gun = new THREE.Group();
 let magMesh, muzzle, muzzleFlash, muzzleLight, reticleMesh, gunCellMat, ammoPanelTex;
 let panel, handR, foreR, handL, foreL, handPistol, forePistol, magAnchor;
+let stockMesh, buttPadMesh;
+let plate, plateP; // Saltline 融合:枪身铭牌贴花
 function makeAmmoPanelTex() {
   const c = document.createElement('canvas'); c.width = 64; c.height = 32;
   ammoPanelTex = new THREE.CanvasTexture(c);
@@ -1480,6 +2768,16 @@ function buildGun() {
     new THREE.MeshBasicMaterial({ map: makeAmmoPanelTex(), transparent: true }));
   panel.position.set(-.04, .012, .04); panel.rotation.y = -Math.PI / 2;
   gun.add(panel);
+  // —— 侧面铭牌(Saltline canvas 铭牌做法:阳极深板 + 雕刻字 + 角螺钉 + 导轨刻度) ——
+  plate = new THREE.Mesh(new THREE.PlaneGeometry(.11, .0275),
+    new THREE.MeshStandardMaterial({ map: texGunPlate('几猫九式·改', 'JIMAO ARMS WORKS · JIMAO PORT', 'CAL 5.8×40   SN JM-004217', '几猫突击队制式 — B4 ARMOURY'), roughness: .45, metalness: .55 }));
+  plate.position.set(-.041, .048, .1); plate.rotation.y = -Math.PI / 2;
+  gun.add(plate);
+  // —— 护木 M-LOK 槽(程序化枪身专属;换装 GLTF 后随 jmBody 一并移除) ——
+  for (let i = 0; i < 4; i++) {
+    mk(.004, .017, .032, matDark2, .032, -.005, -.31 - i * .06);
+    mk(.004, .017, .032, matDark2, -.032, -.005, -.31 - i * .06);
+  }
   // —— 侧面能量导管 ——
   mk(.008, .012, .36, matGlow, -.038, .024, -.18);
   // —— 枪口锚点 / 枪口焰 / 枪口灯 ——
@@ -1500,7 +2798,7 @@ function buildGun() {
   foreL.position.set(-.095, -.1, -.22); foreL.rotation.set(.5, -.35, .18); gun.add(foreL);
   handL = new THREE.Mesh(new THREE.BoxGeometry(.075, .095, .14), matGlove);
   handL.position.set(-.028, -.052, -.36); handL.rotation.y = .2; gun.add(handL);
-  gun.traverse(o => { o.castShadow = false; o.receiveShadow = false; if (o.material) o.material.fog = false; });
+  gun.traverse(o => { o.castShadow = false; o.receiveShadow = true; if (o.material) o.material.fog = false; });
   gun.position.set(.22, -.24, -.46);
   camera.add(gun);
 }
@@ -1523,6 +2821,11 @@ function buildPistol() {
   mk(.008, .008, .16, matGlow, .026, .012, -.1);      // 侧发光条
   mk(.014, .014, .04, matGlow, 0, .01, -.26);         // 能量喷口
   mk(.012, .02, .02, matDark2, 0, .042, .0);          // 照门
+  // 侧面铭牌(Saltline canvas 铭牌做法)
+  plateP = new THREE.Mesh(new THREE.PlaneGeometry(.07, .0175),
+    new THREE.MeshStandardMaterial({ map: texGunPlate('几猫短刃', 'JIMAO POCKET ARMS', 'CAL 9×19   SN JM-00227', '几猫突击队制式'), roughness: .45, metalness: .55 }));
+  plateP.position.set(-.026, .006, -.1); plateP.rotation.y = -Math.PI / 2;
+  gunPistol.add(plateP);
   // 手(右手持枪)
   const matGlove = new THREE.MeshStandardMaterial({ color: 0x20252f, roughness: .85 });
   const matSleeve = new THREE.MeshStandardMaterial({ color: 0x2c3544, roughness: .88 });
@@ -1534,7 +2837,7 @@ function buildPistol() {
   muzzleFlash2 = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTex, color: 0xffd090, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
   muzzleFlash2.scale.set(.2, .2, 1); muzzleFlash2.visible = false;
   muzzle2.add(muzzleFlash2);
-  gunPistol.traverse(o => { o.castShadow = false; o.receiveShadow = false; if (o.material) o.material.fog = false; });
+  gunPistol.traverse(o => { o.castShadow = false; o.receiveShadow = true; if (o.material) o.material.fog = false; });
   gunPistol.position.set(.2, -.23, -.42);
   gunPistol.visible = false;
   camera.add(gunPistol);
@@ -1552,11 +2855,12 @@ const GUN_MODEL_BASE = '/images/jimao/';
 function prepModelMat(root) {
   root.traverse(o => {
     if (o.isMesh) {
-      o.castShadow = false; o.receiveShadow = false;
+      o.castShadow = false; o.receiveShadow = true;
       const ms = Array.isArray(o.material) ? o.material : [o.material];
       ms.forEach(m => {
         m.fog = false;
         if (m.roughness !== undefined) { m.roughness = .55; m.metalness = .35; }
+        if (m.envMapIntensity !== undefined) m.envMapIntensity = .35; // 暮色环境反射收紧,否则枪身过曝
       });
     }
   });
@@ -1579,30 +2883,46 @@ function dressRifle(gltf) {
   gun.userData.jmModel = model;
   muzzle.position.set(0, .108, -.23);      // 枪口锚点 → P90 枪口
   muzzleLight.position.set(0, .13, -.16);
-  magAnchor.position.set(0, .21, .14);     // 能量弹匣 → P90 顶部弹匣位
+  magAnchor.position.set(0, -.044, .011);  // 能量弹匣 → 下挂位(与 updateGun 基准一致)
   magAnchor.rotation.x = -1.5;
   magAnchor.scale.setScalar(.72);
+  // 肩托:P90 模型尾部平直,补一块枪托衔接肩部;开镜时随双手一起淡出(避免穿越近裁剪面突现)
+  stockMesh = new THREE.Mesh(new THREE.BoxGeometry(.066, .092, .18), new THREE.MeshStandardMaterial({ color: 0x161a21, roughness: .38, metalness: .72 }));
+  stockMesh.position.set(0, .03, .26);
+  stockMesh.rotation.x = .1;
+  gun.add(stockMesh);
+  buttPadMesh = new THREE.Mesh(new THREE.BoxGeometry(.072, .1, .03), new THREE.MeshStandardMaterial({ color: 0x0f131a, roughness: .55, metalness: .55 }));
+  buttPadMesh.position.set(0, .048, .355);
+  buttPadMesh.rotation.x = .1;
+  gun.add(buttPadMesh);
   handR.position.set(.01, -.01, .1); handR.rotation.set(.15, 0, 0);   // 右手握中后段
   foreR.position.set(.03, -.05, .16); foreR.rotation.set(.5, 0, 0);
   handL.position.set(0, -.005, -.12); handL.rotation.set(0, .1, 0);   // 左手托中前段
   foreL.position.set(-.04, -.05, -.18); foreL.rotation.set(.45, -.15, .1);
   panel.position.set(-.05, .11, 0);        // 弹药读数屏贴左侧
   panel.rotation.y = -Math.PI / 2;
+  plate.position.set(-.051, .11, .07);     // 铭牌贴机匣左侧、弹药屏后方(顶点投影标定)
+  plate.rotation.y = -Math.PI / 2;
+  plate.scale.setScalar(1.2);
   reticleMesh.position.set(0, .108, -.06); // 瞄具高度 = 膛线 .108,ADS 居中
 }
 function dressPistol(gltf) {
   clearBody(gunPistol);
   const model = gltf.scene;
   prepModelMat(model);
-  /* 参数由顶点投影标定得出:bulk 屏幕中位 (1007,598),枪口深度 .68 */
+  /* 顶点投影标定:rotY +π/2 时投影宽高比 0.76(枪口指向屏幕内,正确朝向);
+     ADS 枪口尖端 ≈ 屏幕中心,枪身坠于下方 */
   model.scale.setScalar(.042);
-  model.rotation.y = -Math.PI / 2;         // X 长轴 → -Z
-  model.position.set(.184, -.01, -.058);
+  model.rotation.y = Math.PI / 2;          // X 长轴 → -Z(枪口向前)
+  model.position.set(.184, -.01, -.058);   // 腰射姿态
   gunPistol.add(model);
   gunPistol.userData.jmModel = model;
-  muzzle2.position.set(0, .07, -.18);      // 枪口锚点移到模型枪口
-  handPistol.position.set(0, -.02, .05);   // 手握握把
-  forePistol.position.set(.03, -.06, .12);
+  muzzle2.position.set(.071, -.013, -.377); // 枪口锚点 → 模型枪口尖端(标定值)
+  plateP.position.set(.1418, .05, -.05);   // 铭牌贴套筒左侧(顶点投影标定)
+  plateP.rotation.y = -Math.PI / 2;
+  plateP.scale.setScalar(1.3);
+  handPistol.position.set(0, -.05, .12);   // 手握握把(枪尾下方)
+  forePistol.position.set(.02, -.09, .16);
 }
 function loadGunModels() {
   const loader = new GLTFLoader();
@@ -1709,11 +3029,12 @@ function switchWeapon(w) {
   AudioFX.ui();
 }
 
-function playerDamage(d) {
+function playerDamage(d, srcPos) {
   if (player.dead || phase.cur !== 'playing') return;
   game.hp -= d;
   game.lastHurt = game.elapsed;
   AudioFX.hurt();
+  showDamageArc(srcPos); // Saltline 融合:弧线指向火力来源
   updateHealthHUD();
   if (game.hp <= 0) {
     game.hp = 0;
@@ -1872,14 +3193,23 @@ function updateGun(dt) {
       const sink = adsT * .17, pull = adsT * .13, shr = 1 - adsT * .15;
       jmModel.position.set(.028, .126 - sink, .012 - pull);
       jmModel.scale.setScalar(.05 * shr);
-      // 能量弹匣锚点跟随枪体,否则 ADS 时会脱节飞到屏幕顶上
+      // 能量弹匣下挂枪身下方(原顶部安装位在 ADS 会挡准星线),跟随枪体沉浮
       if (magAnchor) {
-        magAnchor.position.set(0, .21 - sink, .14 - pull);
+        magAnchor.position.set(0, -.044 - sink, .011 - pull);
         magAnchor.scale.setScalar(.72 * shr);
       }
     } else {
-      jmModel.position.set(.184, -.01 - adsT * .09, -.058 - adsT * .06);
-      jmModel.scale.setScalar(.042 * (1 - adsT * .12));
+      jmModel.position.set(.184 - adsT * .064, -.01 - adsT * .17, -.058);
+      jmModel.scale.setScalar(.042 * (1 - adsT * .15));
+    }
+    // ADS 双手/肩托渐隐:开镜尽量展示枪械本体,腰射恢复
+    const handMeshes = isRifle ? [handR, foreR, handL, foreL, stockMesh, buttPadMesh] : [handPistol, forePistol];
+    const handOp = Math.max(0, 1 - adsT * 1.2);
+    for (const hm of handMeshes) {
+      if (!hm) continue;
+      hm.visible = handOp > .02;
+      hm.material.transparent = true;
+      hm.material.opacity = handOp;
     }
   }
   // 准星
@@ -1973,12 +3303,120 @@ function updateAmmoHUD() {
   $('jm-ammo-warn').hidden = game.mag > lowAt || (game.mag === 0 && game.reserve === 0);
   if (game.mag === 0 && game.reserve === 0) { $('jm-ammo-warn').hidden = false; $('jm-ammo-warn').textContent = '弹药耗尽'; }
   else $('jm-ammo-warn').textContent = '弹药不足';
+  syncAmmoPips();
 }
 function updateHealthHUD() {
   const hp = Math.round(game.hp);
   $('jm-health-num').textContent = hp;
   $('jm-health-fill').style.width = hp + '%';
   $('jm-health').classList.toggle('jm-low', hp <= 32);
+}
+
+/* ============================================================
+   Saltline 逆向融合 · HUD 增件
+   伤害方向弧 / 弹药逐发条 / 大字警告 / 结算评级
+   (参数与交互对照 Saltline artifact:h-arc / h-pips / h-warn / m-rating)
+   ============================================================ */
+
+/* ---------- 伤害方向弧:受击时弧线指向火力来源,随转身实时跟踪,1.4s 渐隐 ---------- */
+const dmgArcs = [];
+function buildDamageArcs() {
+  const wrap = document.createElement('div');
+  wrap.className = 'jm-arcs';
+  // 弧线固定画在圆环正上方(=正前方),指向由外层元素 rotate 承担
+  const SVG_ARC = '<svg viewBox="0 0 100 100" aria-hidden="true">'
+    + '<path d="M 33.4 8.6 A 42 42 0 0 1 66.6 8.6" vector-effect="non-scaling-stroke"/></svg>';
+  for (let i = 0; i < 4; i++) {
+    const el = document.createElement('div');
+    el.className = 'jm-arc';
+    el.innerHTML = SVG_ARC;
+    wrap.appendChild(el);
+    dmgArcs.push({ el, src: null, t: 0 });
+  }
+  $('jm-hud').appendChild(wrap);
+}
+function showDamageArc(srcPos) {
+  if (!dmgArcs.length || !srcPos) return;
+  const slot = dmgArcs.find(a => a.t <= 0)
+    || dmgArcs.reduce((m, a) => (a.t < m.t ? a : m), dmgArcs[0]);
+  slot.src = { x: srcPos.x, z: srcPos.z };
+  slot.t = 1.5;
+}
+function updateDamageArcs(dt) {
+  const heading = (-player.yaw * 180 / Math.PI) % 360;
+  for (const a of dmgArcs) {
+    if (a.t <= 0) { if (a.el.style.opacity !== '0') a.el.style.opacity = '0'; continue; }
+    a.t -= dt;
+    // 弧线粘住伤害源:玩家转身时方位角实时重算(与罗盘同一符号系)
+    const b = Math.atan2(a.src.x - player.pos.x, -(a.src.z - player.pos.z)) * 180 / Math.PI;
+    const deg = ((b - heading) % 360 + 360) % 360;
+    a.el.style.transform = `translate(-50%, -50%) rotate(${deg.toFixed(1)}deg)`;
+    a.el.style.opacity = Math.min(1, a.t / .5).toFixed(3);
+  }
+}
+
+/* ---------- 弹药逐发条:随弹匣容量重建,发射逐发熄灭,低弹整排变红 ---------- */
+let pipsEl = null, pipsCount = 0;
+function buildAmmoPips() {
+  if (pipsEl) return;
+  pipsEl = document.createElement('div');
+  pipsEl.className = 'jm-pips';
+  const ammoBox = document.querySelector('.jm-ammo');
+  ammoBox.insertBefore(pipsEl, $('jm-ammo-warn'));
+}
+function syncAmmoPips() {
+  if (!pipsEl) return;
+  const W = WEAPONS[curWeapon];
+  if (pipsCount !== W.magSize) {
+    pipsCount = W.magSize;
+    let html = '';
+    for (let i = 0; i < W.magSize; i++) html += '<i></i>';
+    pipsEl.innerHTML = html;
+  }
+  const kids = pipsEl.children;
+  for (let i = 0; i < kids.length; i++) kids[i].classList.toggle('jm-off', i >= game.mag);
+  const lowAt = Math.ceil(W.magSize / 5);
+  document.querySelector('.jm-ammo').classList.toggle('jm-low', game.mag <= lowAt);
+}
+
+/* ---------- 大字警告横幅(增援来袭 / 登船窗口) ---------- */
+let warnEl = null;
+function buildWarn() {
+  if (warnEl) return;
+  warnEl = document.createElement('div');
+  warnEl.className = 'jm-warn';
+  $('jm-hud').appendChild(warnEl);
+}
+function showWarn(text) {
+  if (!warnEl) return;
+  warnEl.textContent = text;
+  warnEl.classList.remove('on');
+  void warnEl.offsetWidth; // 重置动画:连续警告也能从头播
+  warnEl.classList.add('on');
+}
+
+/* ---------- 结算评级:用时 / 命中率 / 击杀比 / 剩余生命 四项计分 ---------- */
+const RATING_WORDS = { S: '无痕', A: '利落', B: '混乱', C: '狼狈' }; // 对照 Saltline Messy→Surgical
+function ratingFor() {
+  const acc = game.shots ? game.hits / game.shots : 0;
+  const killRatio = game.kills / Math.max(1, ENEMY_DEFS.length + waveSpawnTotal);
+  let score = 0;
+  if (game.elapsed <= 170) score += 2; else if (game.elapsed <= 260) score += 1;
+  if (acc >= .45) score += 2; else if (acc >= .28) score += 1;
+  if (killRatio >= .75) score += 2; else if (killRatio >= .45) score += 1;
+  if (game.hp >= 75) score += 2; else if (game.hp >= 45) score += 1;
+  return score >= 7 ? ['S', 'jm-r-s'] : score >= 5 ? ['A', 'jm-r-a'] : score >= 3 ? ['B', ''] : ['C', 'jm-r-c'];
+}
+function renderRating() {
+  const host = $('jm-result-stats');
+  if (!host) return;
+  const old = host.parentElement.querySelector('.jm-rating');
+  if (old) old.remove();
+  const [grade, cls] = ratingFor();
+  const el = document.createElement('div');
+  el.className = 'jm-rating';
+  el.innerHTML = `<span>行动评级 · ${RATING_WORDS[grade]}</span><b class="${cls}">${grade}</b>`;
+  host.parentElement.insertBefore(el, host);
 }
 
 /* 罗盘 */
@@ -2109,7 +3547,7 @@ function updateNav() {
 /* M 键港区地图:启动时正交俯视烘焙 worldGroup 底图,打开时叠加实时标记 */
 let mapOpen = false, mapBake = null, mapProj = null;
 function bakeMap() {
-  const W = 640, H = 470;
+  const W = 880, H = 645;
   const sea = (typeof seaMesh !== 'undefined' && seaMesh) ? seaMesh : null;
   try {
     const ren = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -2119,10 +3557,11 @@ function bakeMap() {
     sc.add(worldGroup); // 临时借用:渲染后归位主场景
     sc.add(new THREE.AmbientLight(0xbfd4e6, 1.6));
     const dl = new THREE.DirectionalLight(0xffffff, 2.4); dl.position.set(30, 80, 20); sc.add(dl);
-    if (sea) sea.visible = false; // 先藏水面再取景:包围盒只含可见码头区,保证地图居中
-    const box = new THREE.Box3().setFromObject(worldGroup);
+    if (sea) sea.visible = false;
+    // 取景以码头地面为基准:货轮/水面在码头以北且不可行走,纳入只会留黑边
+    const box = new THREE.Box3().setFromObject(groundMesh);
     const cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
-    const half = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) / 2 + 5;
+    const half = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) / 2 + 3;
     const cam = new THREE.OrthographicCamera(-half, half, half * H / W, -half * H / W, 1, 260);
     cam.position.set(cx, 120, cz);
     cam.up.set(0, 0, -1); // 北(-Z)朝上,与罗盘一致
@@ -2152,6 +3591,7 @@ function toggleMap(force) {
 function drawMapMarkers() {
   const cv = $('jm-map-canvas');
   if (!cv || !mapProj) return;
+  if (cv.width !== mapProj.W || cv.height !== mapProj.H) { cv.width = mapProj.W; cv.height = mapProj.H; }
   const ctx = cv.getContext('2d');
   const { cx, cz, half, W, H } = mapProj;
   const s = W / (2 * half);
@@ -2192,6 +3632,26 @@ function drawMapMarkers() {
       ctx.fillText(r.label.slice(0, 2), px(r.x), py(r.z) + 16);
     }
   });
+  // 补给点(黄方块=弹药,白圆红十字=医疗)
+  for (const s of supplies) {
+    if (s.taken) continue;
+    const sx2 = px(s.x), sy2 = py(s.z);
+    if (s.type === 'ammo') {
+      ctx.fillStyle = '#ffb54d';
+      ctx.fillRect(sx2 - 3.5, sy2 - 3.5, 7, 7);
+      ctx.strokeStyle = 'rgba(40,26,6,.8)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(sx2 - 3.5, sy2 - 3.5, 7, 7);
+    } else {
+      ctx.beginPath();
+      ctx.arc(sx2, sy2, 4.5, 0, 6.3);
+      ctx.fillStyle = '#e8ecf0';
+      ctx.fill();
+      ctx.fillStyle = '#ff5a52';
+      ctx.fillRect(sx2 - .8, sy2 - 2.8, 1.6, 5.6);
+      ctx.fillRect(sx2 - 2.8, sy2 - .8, 5.6, 1.6);
+    }
+  }
   // 50m 内敌人(红点雷达)
   for (const e of enemies) {
     if (e.dead) continue;
@@ -2231,6 +3691,77 @@ function drawMapMarkers() {
   ctx.restore();
 }
 
+/* 地图补给:弹药/医疗包随机投放,走近自动拾取,场上不足时定时补货 */
+const supplies = [];
+let supplyRespawnT = 0;
+function supplySpot() {
+  // 采样范围对齐 slideMove 的可行走夹取(x ±76.5 / z [-82, 64.5]),留出可抵达余量
+  for (let i = 0; i < 40; i++) {
+    const x = rand(-73, 73), z = rand(-77, 61);
+    if (Math.hypot(x + 66, z - 54) < 16) continue;
+    if (Math.hypot(x - EXTRACT.x, z - EXTRACT.z) < 10) continue;
+    if (relays.some(r => Math.hypot(x - r.x, z - r.z) < 8)) continue;
+    if (colliders.some(b => x > b.x0 - 1.8 && x < b.x1 + 1.8 && z > b.z0 - 1.8 && z < b.z1 + 1.8)) continue;
+    return { x, z };
+  }
+  return null;
+}
+function spawnSupply(type) {
+  const s = supplySpot(); if (!s) return;
+  const isAmmo = type === 'ammo';
+  const g = new THREE.Group();
+  const box = new THREE.Mesh(new THREE.BoxGeometry(.7, .45, .5), new THREE.MeshStandardMaterial({
+    color: isAmmo ? 0x5a4a22 : 0xcfd6da, roughness: .6, metalness: .2,
+    emissive: isAmmo ? 0xffa030 : 0xff4040, emissiveIntensity: isAmmo ? .3 : .2 }));
+  box.position.y = .3; box.castShadow = true; g.add(box);
+  const strip = new THREE.Mesh(new THREE.BoxGeometry(.72, .06, .52), new THREE.MeshStandardMaterial({
+    color: 0x0c1116, emissive: isAmmo ? 0xffa030 : 0x36e0ff, emissiveIntensity: 2 }));
+  strip.position.y = .56; g.add(strip);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(.9, .025, 8, 32), new THREE.MeshBasicMaterial({
+    color: isAmmo ? 0xffa030 : 0x52e09a, transparent: true, opacity: .7, blending: THREE.AdditiveBlending, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = .12; g.add(ring);
+  const labelSpr = new THREE.Sprite(new THREE.SpriteMaterial({ map: texLabel(isAmmo ? '弹药补给' : '医疗包', isAmmo ? 'rgba(255,160,48,.9)' : 'rgba(82,224,154,.9)'), transparent: true, fog: false }));
+  labelSpr.scale.set(2.1, .66, 1); labelSpr.position.y = 1.55; g.add(labelSpr);
+  g.position.set(s.x, 0, s.z);
+  worldGroup.add(g);
+  supplies.push({ type, x: s.x, z: s.z, group: g, ring, taken: false, t: rand(0, 6) });
+}
+function spawnSupplies() {
+  for (const s of supplies) worldGroup.remove(s.group);
+  supplies.length = 0;
+  spawnSupply('ammo'); spawnSupply('ammo');
+  spawnSupply('medkit'); spawnSupply('medkit');
+}
+function takeSupply(s) {
+  s.taken = true;
+  worldGroup.remove(s.group);
+  if (s.type === 'ammo') {
+    WEAPONS.rifle.reserve = Math.min(120, WEAPONS.rifle.reserve + 30);
+    WEAPONS.pistol.reserve = Math.min(48, WEAPONS.pistol.reserve + 10);
+    game.reserve = WEAPONS[curWeapon].reserve;
+    showTip(curWeapon === 'rifle' ? '弹药补给 · 步枪备弹 +30' : '弹药补给 · 手枪备弹 +10', 2.2);
+  } else {
+    game.hp = Math.min(100, game.hp + 40);
+    updateHealthHUD();
+    showTip('医疗包 · 生命 +40', 2.2);
+  }
+  AudioFX.pick();
+  updateAmmoHUD();
+}
+function updateSupplies(dt) {
+  for (const s of supplies) {
+    if (s.taken) continue;
+    s.t += dt;
+    s.group.position.y = Math.sin(s.t * 2.2) * .08;
+    s.ring.scale.setScalar(1 + Math.sin(s.t * 3) * .12);
+    if (Math.hypot(s.x - player.pos.x, s.z - player.pos.z) < 1.7) takeSupply(s);
+  }
+  if (supplies.filter(s => !s.taken).length < 4) {
+    supplyRespawnT += dt;
+    if (supplyRespawnT >= 22) { supplyRespawnT = 0; spawnSupply(Math.random() < .55 ? 'ammo' : 'medkit'); }
+  } else supplyRespawnT = 0;
+}
+
 /* 互动:切断中继 */
 function updateInteract(dt) {
   const prompt = $('jm-prompt');
@@ -2259,6 +3790,7 @@ function updateInteract(dt) {
 function completeRelay(r) {
   r.done = true;
   r.progress = 0;
+  r.cutT = 0; // 触发断电抖灭序列(Saltline relay setState('cut'))
   r.ring.material.color.setHex(0x52e09a);
   r.light.color.setHex(0x52e09a);
   r.strip.material.emissive.setHex(0x52e09a);
@@ -2269,8 +3801,10 @@ function completeRelay(r) {
   const obj = $('jm-obj-' + r.idx);
   obj.classList.remove('jm-active'); obj.classList.add('jm-done');
   say('指挥中心', relayLines[r.idx], 4.4);
+  triggerWave(game.relaysDone - 1); // Saltline 融合:每处中继瘫痪,「绫」反手放出增援
   if (game.relaysDone >= 3) {
     game.extract = true;
+    waveState.pursuitLeft = 5; // Saltline:撤退路上还有 5 波追兵
     AudioFX.horn();
     $('jm-obj-ext').hidden = false;
     beacon.visible = true;
@@ -2301,6 +3835,11 @@ function update(dt) {
     say('指挥中心', '还剩一分钟,泊区封锁即将完成——快!', 3.5);
     AudioFX.warn();
   }
+  if (!game.lowSaid && game.hp > 0 && game.hp < 35) {
+    game.lowSaid = true; // Saltline _l.low:重伤时指挥中心喊你找掩护
+    say('指挥中心', '「你伤得很重——躲到钢箱后面喘口气,补给点有医疗包!」', 3.8);
+    AudioFX.radio();
+  }
   if (game.remaining <= 0) {
     lose(LOSE_TIMEOUT_TEXT);
     return;
@@ -2316,26 +3855,72 @@ function update(dt) {
     prevFiring = wantFire;
   });
   safe('enemies', () => { for (const e of enemies) e.update(dt); });
+  safe('waves', () => { updateWaveQueue(dt); updatePursuit(dt); });
   safe('fx', () => { updateEffects(dt); updateDecals(dt); updateRain(dt); });
   safe('interact', () => updateInteract(dt));
-  safe('ui', () => { updateSub(dt); updateTip(dt); updateCompass(); updateNav(); if (mapOpen) drawMapMarkers(); });
+  safe('supplies', () => updateSupplies(dt));
+  safe('ui', () => { updateSub(dt); updateTip(dt); updateDamageArcs(dt); updateCompass(); updateNav(); if (mapOpen) drawMapMarkers(); });
   // 灯光呼吸 / 火焰 / 信标
   const t = game.elapsed;
   for (let i = 0; i < fireFlames.length; i++) {
     const f = fireFlames[i];
     f.flame.scale.set(1.4 + Math.sin(t * 9 + i * 2) * .18, 1.9 + Math.sin(t * 12 + i) * .3, 1);
-    f.pl.intensity = 16 + Math.sin(t * 11 + i * 3) * 5;
+    f.pl.intensity = 6 + Math.sin(t * 11 + i * 3) * 2;
   }
+  // Saltline 场景融合:中继三态灯效 + 转子(live 脉动 / 切断中 5.5Hz 频闪+减速 / 断电抖灭)
   for (const r of relays) {
     if (!r.done) {
       const s = 1 + Math.sin(t * 2.4 + r.idx) * .14;
       r.ring.scale.setScalar(s);
-      r.light.intensity = 5 + Math.sin(t * 3 + r.idx) * 2;
-    } else r.ring.scale.setScalar(1);
+      r.light.intensity = 4 + Math.sin(t * 3 + r.idx) * 1.6;
+      r.rotor.rotation.y += r.rotorV * dt;
+      if (r.progress > 0) {
+        r.strip.material.emissiveIntensity = Math.sin(t * 34.5) > 0 ? 9 : .5;
+        r.rotorV = 6 * (1 - r.progress) + .4;
+      } else {
+        r.strip.material.emissiveIntensity = 2.2 + Math.sin(t * 2.4 + r.idx) * .5;
+        r.rotorV = 6;
+      }
+    } else {
+      r.ring.scale.setScalar(1);
+      r.cutT += dt;
+      // 断电:2.6s 抖动熄灭序列(Saltline setState('cut')),然后余烬微光
+      r.strip.material.emissiveIntensity = r.cutT < 2.6
+        ? (Math.sin(t * 60 + r.idx * 7) > (r.cutT / 2.6) * 1.6 - .3 ? .4 : 2.2)
+        : .06;
+      r.light.intensity = Math.max(0, r.light.intensity - dt * 10);
+      r.rotorV = Math.max(0, r.rotorV - dt * 4);
+      r.rotor.rotation.y += r.rotorV * dt;
+    }
   }
+  // 旋转件:起重机/货轮雷达 + 仓库排风扇
+  for (const s of spinners) s.obj.rotation.y += s.speed * dt;
+  // 货轮随涌浪起伏(Saltline hullGrp 摇摆)
+  if (shipGrp) {
+    shipGrp.position.y = Math.sin(t * .55) * .13;
+    shipGrp.rotation.z = Math.sin(t * .43 + 1.2) * .011;
+  }
+  // 远景海鸥群:绕海面盘旋 + 扑翅
+  if (flock) {
+    for (const b of flock.children) {
+      const u = b.userData;
+      u.ang += u.sp * dt;
+      b.position.set(Math.cos(u.ang) * u.r, u.h + Math.sin(u.phase + t * .7) * 1.2, Math.sin(u.ang) * u.r);
+      b.rotation.y = -u.ang + Math.PI / 2;
+      const flap = Math.sin(t * 7 + u.phase) * .45;
+      u.wl.rotation.z = flap; u.wr.rotation.z = -flap;
+    }
+  }
+  // 环境音调度(Saltline ambient scheduler:雾角 40-70s / 鸥鸣 9-25s / 箱体撞响 28-62s)
+  ambient.fog -= dt;
+  if (ambient.fog <= 0) { ambient.fog = rand(40, 70); AudioFX.horn(); }
+  ambient.gull -= dt;
+  if (ambient.gull <= 0) { ambient.gull = rand(9, 25); AudioFX.gull(); }
+  ambient.bang -= dt;
+  if (ambient.bang <= 0) { ambient.bang = rand(28, 62); AudioFX.bang(); }
   if (beacon.visible) {
     beacon.getObjectByProperty('type', 'Sprite').scale.setScalar(4 + Math.sin(t * 3) * .8);
-    beaconLight.intensity = 20 + Math.sin(t * 3) * 7;
+    beaconLight.intensity = 9 + Math.sin(t * 3) * 3;
   }
   if (navLight) navLight.material.opacity = (Math.sin(t * 2.2) > .3) ? 1 : .12;
   // 受伤红晕
@@ -2560,9 +4145,9 @@ function startGame() {
 function resetGame() {
   game.elapsed = 0; game.remaining = MISSION_TIME;
   game.hp = 100; game.lastHurt = -99;
-  game.mag = 30; game.reserve = 150;
+  game.mag = 30; game.reserve = 60;
   game.kills = 0; game.shots = 0; game.hits = 0;
-  game.relaysDone = 0; game.extract = false; game.firstContact = false;
+  game.relaysDone = 0; game.extract = false; game.firstContact = false; game.lowSaid = false;
   navStateKey = ''; if (navDots.length) updateNav(); // 重置左侧任务导航
   if (mapOpen) toggleMap(false);
   game.introFired = [false, false, false, false];
@@ -2574,8 +4159,10 @@ function resetGame() {
   recoilPitch = 0; recoilHeat = 0; gunKick = 0; spreadVis = .012;
   reloading = false; reloadT = 0; dryPlayed = false; autoReloadT = -1;
   curWeapon = 'rifle'; prevFiring = false; switchT = -1;
-  WEAPONS.rifle.mag = 30; WEAPONS.rifle.reserve = 150;
-  WEAPONS.pistol.mag = 12; WEAPONS.pistol.reserve = 36;
+  WEAPONS.rifle.mag = 30; WEAPONS.rifle.reserve = 60;
+  WEAPONS.pistol.mag = 12; WEAPONS.pistol.reserve = 12;
+  spawnSupplies(); supplyRespawnT = 0; // 每局在地图上随机投放弹药/医疗补给
+  ambient.fog = rand(26, 60); ambient.gull = rand(8, 22); ambient.bang = rand(24, 55);
   if (gunPistol) gunPistol.visible = false;
   diff = DIFFS[settings.difficulty] || DIFFS.normal;
   subQ.length = 0; subShowing = false; subT = 0;
@@ -2585,6 +4172,8 @@ function resetGame() {
   beacon.visible = false;
   relays.forEach(r => {
     r.done = false; r.progress = 0;
+    r.rotorV = 6; r.cutT = -1;
+    r.light.intensity = 1.8;
     r.ring.material.color.setHex(0x36e0ff);
     r.light.color.setHex(0x36e0ff);
     r.strip.material.emissive.setHex(0x36e0ff);
@@ -2592,6 +4181,7 @@ function resetGame() {
     obj.classList.remove('jm-done', 'jm-active');
   });
   $('jm-obj-0').classList.add('jm-active');
+  resetWaves(); // 先移除上一局的动态增援(锈犬/夜鸥没有 reset),再重置巡逻兵
   enemies.forEach(e => e.reset());
   $('jm-timer').textContent = fmtTime(MISSION_TIME);
   $('jm-timer').classList.remove('jm-timer-warn');
@@ -2630,9 +4220,10 @@ function win() {
   const acc = game.shots ? Math.round(game.hits / game.shots * 100) : 0;
   $('jm-result-stats').innerHTML =
     `<div><span>行动用时</span><b>${fmtTime(game.elapsed)}</b></div>` +
-    `<div><span>击倒敌人</span><b>${game.kills} / ${enemies.length}</b></div>` +
+    `<div><span>击倒敌人</span><b>${game.kills} / ${ENEMY_DEFS.length + waveSpawnTotal}</b></div>` +
     `<div><span>命中率</span><b>${acc}%</b></div>` +
     `<div><span>剩余生命</span><b>${Math.round(game.hp)}</b></div>`;
+  renderRating();
   $('jm-result').hidden = false;
   try {
     const best = JSON.parse(localStorage.getItem('jm-best') || 'null');
@@ -2653,7 +4244,7 @@ function lose(desc) {
   $('jm-result-desc').textContent = desc;
   $('jm-result-stats').innerHTML =
     `<div><span>坚持时间</span><b>${fmtTime(game.elapsed)}</b></div>` +
-    `<div><span>击倒敌人</span><b>${game.kills} / ${enemies.length}</b></div>`;
+    `<div><span>击倒敌人</span><b>${game.kills} / ${ENEMY_DEFS.length + waveSpawnTotal}</b></div>`;
   $('jm-result').hidden = false;
 }
 
@@ -2716,6 +4307,10 @@ function onResize() {
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  if (composer) {
+    composer.setSize(w, h);
+    if (gradePass) gradePass.uniforms.uAspect.value = w / h;
+  }
 }
 
 /* ============================================================
@@ -2738,6 +4333,9 @@ function applyQuality() {
   reflEnabled = useRefl;
   puddleMeshes.forEach(m => { m.material = useRefl ? reflMatPuddle : puddleFallbackMat; });
   if (seaMesh) seaMesh.material = useRefl ? reflMatSea : seaFallbackMat;
+  // 后期链:低画质关 bloom 与体积光(调色保留,单 pass 开销小)
+  if (bloomPass) bloomPass.enabled = q !== 'low';
+  if (godRayPass) godRayPass.enabled = q !== 'low';
   if (q === 'low' && lampLights.length) {
     lampLights.forEach((l, i) => { l.visible = i % 2 === 0; });
   } else lampLights.forEach(l => { l.visible = true; });
@@ -2786,6 +4384,7 @@ function loop(t) {
   const dt = Math.min(.05, (t - lastT) / 1000);
   lastT = t;
   nowSec = t / 1000;
+  updateSky(dt); // 天空时间/片状闪电:全阶段驱动(菜单里云也在飘)
   if (phase.cur === 'playing') update(dt);
   else if (phase.cur === 'menu' || phase.cur === 'loading') {
     menuCamera(dt);
@@ -2793,7 +4392,7 @@ function loop(t) {
     const tt = nowSec;
     fireFlames.forEach((f, i) => {
       f.flame.scale.set(1.4 + Math.sin(tt * 9 + i * 2) * .18, 1.9 + Math.sin(tt * 12 + i) * .3, 1);
-      f.pl.intensity = 16 + Math.sin(tt * 11 + i * 3) * 5;
+      f.pl.intensity = 6 + Math.sin(tt * 11 + i * 3) * 2;
     });
     if (navLight) navLight.material.opacity = (Math.sin(tt * 2.2) > .3) ? 1 : .12;
     for (const r of relays) {
@@ -2803,7 +4402,58 @@ function loop(t) {
   }
   updateMist(dt);
   updateReflector();
-  renderer.render(scene, camera);
+  // 眼适应:每 30 帧测一次场景 log 平均亮度,平滑调曝光(盐线 adapt 简化版)
+  if (adaptRT && composer) {
+    adaptFrame++;
+    if (adaptFrame % 30 === 0) {
+      try {
+        const prevRT = renderer.getRenderTarget();
+        renderer.setRenderTarget(adaptRT);
+        renderer.render(scene, camera);
+        renderer.setRenderTarget(prevRT);
+        renderer.readRenderTargetPixels(adaptRT, 0, 0, 64, 36, adaptBuf);
+        let sum = 0, wsum = 0;
+        for (let y = 0; y < 36; y++) for (let x = 0; x < 64; x++) {
+          const i = (y * 64 + x) * 4;
+          const lum = .2126 * adaptBuf[i] + .7152 * adaptBuf[i + 1] + .0722 * adaptBuf[i + 2];
+          const w = 1 + 3 * (1 - Math.hypot(x - 32, y - 18) / 40);
+          sum += Math.log2(Math.max(lum, 1e-4)) * w; wsum += w;
+        }
+        const avg = Math.pow(2, sum / wsum);
+        if (!adaptK) adaptK = 1.1 * avg; // 首帧自校准:保住已调好的明暗关系
+        const target = clamp(adaptK / Math.max(avg, 1e-3), .78, 1.15);
+        adaptExp += (target - adaptExp) * Math.min(1, dt / 1.5);
+      } catch (e) { /* 测光失败:沿用上一次曝光 */ }
+    }
+  }
+  // 太阳屏幕位置 + 遮挡测试:体积光与光斑共用
+  let sunVis = 0;
+  if (godRayPass || gradePass) {
+    _sunNdc.copy(sunDir).multiplyScalar(700).project(camera);
+    const front = _sunNdc.z < 1;
+    if (front) {
+      volRay.set(camera.position, sunDir);
+      volRay.far = 700;
+      sunVis = volRay.intersectObjects(occluders, false).length > 0 ? .12 : 1;
+    }
+    const su = new THREE.Vector2(_sunNdc.x * .5 + .5, _sunNdc.y * .5 + .5);
+    if (godRayPass) {
+      godRayPass.uniforms.uSunUv.value.copy(su);
+      godRayPass.uniforms.uVisible.value = sunVis;
+    }
+  }
+  // 调色合成的逐帧联动参数(受击/低血/ADS/闪电/太阳)
+  if (gradePass) {
+    gradePass.uniforms.uTime.value = nowSec;
+    gradePass.uniforms.uDamage.value = damageAlpha;
+    gradePass.uniforms.uLowHealth.value = (phase.cur === 'playing' && game.hp < 32) ? clamp(1 - game.hp / 32, 0, 1) * .9 : 0;
+    gradePass.uniforms.uAds.value = adsT;
+    gradePass.uniforms.uFlash.value = skyMat ? skyMat.uniforms.uFlash.value : 0;
+    gradePass.uniforms.uSunUv.value.set(_sunNdc.x * .5 + .5, _sunNdc.y * .5 + .5);
+    gradePass.uniforms.uSunVis.value = sunVis;
+    gradePass.uniforms.uExposure.value = adaptExp;
+  }
+  if (composer) composer.render(); else renderer.render(scene, camera);
 }
 
 async function boot() {
@@ -2822,7 +4472,37 @@ async function boot() {
     }
     setLoading(4, '正在准备脊峰画面');
     const t0 = performance.now();
-    matContainer = new THREE.MeshStandardMaterial({ map: texContainer(), roughness: .82, metalness: .12 });
+    bakeSkyEnvironment(); // Saltline Vy:天空 → PMREM 环境贴图
+    // —— Saltline 后期链:HDR 场景 → UnrealBloom → 调色合成 ——
+    try {
+      let EffectComposer = null, RenderPass = null, ShaderPass = null, UnrealBloomPass = null;
+      ({ EffectComposer } = await import('/js/lib/addons/postprocessing/EffectComposer.js'));
+      ({ RenderPass } = await import('/js/lib/addons/postprocessing/RenderPass.js'));
+      ({ ShaderPass } = await import('/js/lib/addons/postprocessing/ShaderPass.js'));
+      ({ UnrealBloomPass } = await import('/js/lib/addons/postprocessing/UnrealBloomPass.js'));
+      if (renderer.capabilities.isWebGL2) {
+        const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+        const rt = new THREE.WebGLRenderTarget(size.x, size.y, {
+          type: THREE.HalfFloatType,
+          samples: settings.quality === 'low' ? 0 : 4,
+        });
+        composer = new EffectComposer(renderer, rt);
+        composer.addPass(new RenderPass(scene, camera));
+        bloomPass = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), .5, .5, .82);
+        composer.addPass(bloomPass);
+        godRayPass = new ShaderPass(GODRAY_PASS);
+        composer.addPass(godRayPass);
+        gradePass = new ShaderPass(GRADE_PASS);
+        gradePass.uniforms.uAspect.value = size.x / size.y;
+        composer.addPass(gradePass);
+        // 眼适应测光 RT
+        adaptRT = new THREE.WebGLRenderTarget(64, 36, { type: THREE.HalfFloatType });
+        adaptBuf = new Float32Array(64 * 36 * 4);
+      }
+    } catch (e) {
+      console.warn('[jimao] 后期链不可用,回退直渲', e);
+    }
+    matContainer = new THREE.MeshStandardMaterial({ map: texContainer(), roughness: .82, metalness: .12, envMapIntensity: .55 });
     matConcrete = new THREE.MeshStandardMaterial({ color: 0x3a3e45, roughness: .95 });
     matWood = new THREE.MeshStandardMaterial({ color: 0x6b543a, roughness: .9 });
     matDark = new THREE.MeshStandardMaterial({ color: 0x1a1e24, roughness: .7, metalness: .2 });
@@ -2835,11 +4515,12 @@ async function boot() {
     buildWarehouse(); setLoading(46, '正在给仓库拉闸');
     buildCrane(-16, -69); buildCrane(45, -62); buildShip(); setLoading(56, '正在唤醒龙门吊与货轮');
     buildProps(); buildClutter(); buildMist(); setLoading(68, '正在点亮码头路灯');
+    buildFlock(); // 远景海鸥群
     buildRelays(); buildBeacon(); setLoading(76, '正在部署三处中继');
     buildEnemies(); setLoading(84, '正在安排巡逻兵摸鱼');
     buildGun(); buildPistol(); buildEffects(); buildDecals(); buildRain(); setLoading(92, '正在给弹匣压入子弹');
     loadGunModels(); // 异步融合 CC0 枪模;失败或未加载完成时程序化枪模兜底
-    buildCompass(); buildNav(); bindUI(); bindInput(); applyQuality(); bakeMap(); setLoading(98, '正在校准全息瞄具');
+    buildCompass(); buildNav(); buildDamageArcs(); buildAmmoPips(); buildWarn(); buildFlash(); bindUI(); bindInput(); applyQuality(); bakeMap(); setLoading(98, '正在校准全息瞄具');
     setLoading(100, '行动准备完毕');
     const wait = Math.max(0, 1400 - (performance.now() - t0));
     await new Promise(r => setTimeout(r, wait + 30));
@@ -2866,10 +4547,16 @@ boot().catch(err => {
 
 /* 供自动化测试与调参使用 */
 window.__jm = {
-  game, player, enemies, relays, keys, shoot, startReload, settings, EXTRACT, decals,
+  game, player, enemies, relays, supplies, keys, shoot, startReload, settings, EXTRACT, decals,
   gun: () => gun, pistol: () => gunPistol,
+  // Saltline 融合增件:波次/新敌人/方向弧/评级/天空
+  waveState, triggerWave, resetWaves,
+  sky: () => skyMat, thunder, grade: () => gradePass, godRay: () => godRayPass,
+  spawnDog: (x, z) => { const e = new DogEnemy({ x, z }, enemies.length); enemies.push(e); waveSpawnTotal++; return e; },
+  spawnGull: (x, z) => { const e = new GullEnemy({ x, z }, enemies.length); enemies.push(e); waveSpawnTotal++; return e; },
+  showWarn, showDamageArc, rating: () => ratingFor(),
   setADS(on) { adsHold = !!on; },
-  tick(dt = .016) { update(dt); updateReflector(); renderer.render(scene, camera); },
+  tick(dt = .016) { update(dt); updateReflector(); if (composer) composer.render(); else renderer.render(scene, camera); },
   probe(nx, ny) {
     const r2 = new THREE.Raycaster();
     r2.camera = camera;
@@ -2934,7 +4621,7 @@ window.__jm = {
       inSafeArea: !clippedByScroll && Object.values(boxes).filter(Boolean).every(b => b.x >= 0 && b.y >= 0 && b.r <= innerWidth + 1 && b.b <= innerHeight + 40),
     };
   },
-  dbg() { return { phase: phase.cur, elapsed: +game.elapsed.toFixed(2), firing, noLockMode, locked: !!document.pointerLockElement, reloading, curWeapon, mag: game.mag, lastShot: +lastShot.toFixed(2) }; },
+  dbg() { return { phase: phase.cur, elapsed: +game.elapsed.toFixed(2), firing, noLockMode, locked: !!document.pointerLockElement, reloading, curWeapon, mag: game.mag, lastShot: +lastShot.toFixed(2), adsT: +adsT.toFixed(2), adsHold }; },
   perf() { const i = renderer.info; return { calls: i.render.calls, tris: i.render.triangles, geo: i.memory.geometries, tex: i.memory.textures }; },
   lights() {
     const L = [];

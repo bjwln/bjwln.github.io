@@ -385,16 +385,16 @@ body { overflow: hidden; background: #0b0d12 !important; }
 }
 
 /* ============ 左侧任务导航(常驻轨 + Tab 展开面板) ============ */
-.jm-nav { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); z-index: 5; pointer-events: none; }
-.jm-nav-rail { display: flex; flex-direction: column; align-items: center; gap: 30px; position: relative; padding: 6px 0; }
-.jm-nav-rail::before { content: ''; position: absolute; top: 14px; bottom: 14px; left: 50%; width: 1.5px; margin-left: -.75px;
+.jm-nav { position: absolute; left: 16px; top: 50%; transform: translateY(-50%); z-index: 5; pointer-events: none; }
+.jm-nav-rail { display: flex; flex-direction: column; align-items: center; gap: 36px; position: relative; padding: 7px 0; }
+.jm-nav-rail::before { content: ''; position: absolute; top: 16px; bottom: 16px; left: 50%; width: 1.5px; margin-left: -.75px;
   background: linear-gradient(180deg, rgba(89,215,255,.5), rgba(140,170,200,.25)); }
-.jm-nav-dot { position: relative; z-index: 1; width: 11px; height: 11px; transform: rotate(45deg);
+.jm-nav-dot { position: relative; z-index: 1; width: 13px; height: 13px; transform: rotate(45deg);
   border: 1.5px solid rgba(180,200,220,.55); background: rgba(8,12,18,.6); transition: border-color .3s, background .3s, box-shadow .3s; }
-.jm-nav-dot b { position: absolute; top: -18px; left: -10px; transform: rotate(-45deg); font-size: 9px;
+.jm-nav-dot b { position: absolute; top: -20px; left: -11px; transform: rotate(-45deg); font-size: 10px;
   color: rgba(190,210,228,.55); font-weight: 600; letter-spacing: 1px; }
-.jm-nav-dot .jm-nav-tag { position: absolute; left: 18px; top: -3px; transform: rotate(-45deg); transform-origin: left center;
-  font-size: 10px; font-style: normal; color: #59d7ff; white-space: nowrap; letter-spacing: 1px;
+.jm-nav-dot .jm-nav-tag { position: absolute; left: 21px; top: -4px; transform: rotate(-45deg); transform-origin: left center;
+  font-size: 11.5px; font-style: normal; color: #59d7ff; white-space: nowrap; letter-spacing: 1px;
   text-shadow: 0 0 6px rgba(89,215,255,.65); display: none; }
 .jm-nav-dot.cur { border-color: #59d7ff; background: rgba(89,215,255,.4); box-shadow: 0 0 9px rgba(89,215,255,.85); animation: jm-nav-pulse 1.5s infinite; }
 .jm-nav-dot.cur .jm-nav-tag { display: block; }
@@ -403,35 +403,35 @@ body { overflow: hidden; background: #0b0d12 !important; }
 .jm-nav-dot.lock { opacity: .32; }
 @keyframes jm-nav-pulse { 0%, 100% { box-shadow: 0 0 7px rgba(89,215,255,.75); } 50% { box-shadow: 0 0 16px rgba(89,215,255,1); } }
 
-.jm-nav-panel { position: absolute; left: -6px; top: 50%; width: 252px; padding: 12px 14px 11px;
-  background: rgba(6,10,16,.9); border: 1px solid rgba(89,215,255,.35); border-left: 3px solid #59d7ff;
-  box-shadow: 0 0 24px rgba(0,0,0,.5), inset 0 0 18px rgba(89,215,255,.05);
+.jm-nav-panel { position: absolute; left: -8px; top: 50%; width: 340px; padding: 16px 18px 14px;
+  background: rgba(6,10,16,.92); border: 1px solid rgba(89,215,255,.35); border-left: 3px solid #59d7ff;
+  box-shadow: 0 0 28px rgba(0,0,0,.55), inset 0 0 18px rgba(89,215,255,.05);
   transform: translate(-118%, -50%); transition: transform .22s ease-out; backdrop-filter: blur(6px); }
 .jm-nav-panel.jm-open { transform: translate(0, -50%); }
-.jm-nav-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px;
+.jm-nav-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px;
   color: #dfe5ea; letter-spacing: 2px; }
 .jm-nav-head b { font-weight: 700; }
-#jm-nav-progress { color: #59d7ff; font-size: 11px; letter-spacing: 1px; }
-.jm-nav-cur { margin-top: 7px; padding: 5px 8px; font-size: 11px; color: #59d7ff; letter-spacing: 1px;
+#jm-nav-progress { color: #59d7ff; font-size: 12.5px; letter-spacing: 1px; }
+.jm-nav-cur { margin-top: 9px; padding: 7px 10px; font-size: 13px; color: #59d7ff; letter-spacing: 1px;
   background: rgba(89,215,255,.09); border-left: 2px solid #59d7ff; }
-.jm-nav-list { list-style: none; margin: 9px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.jm-nav-list li { display: flex; gap: 9px; align-items: flex-start; opacity: .5; transition: opacity .3s; }
+.jm-nav-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 11px; }
+.jm-nav-list li { display: flex; gap: 11px; align-items: flex-start; opacity: .5; transition: opacity .3s; }
 .jm-nav-list li.cur { opacity: 1; }
 .jm-nav-list li.done { opacity: .78; }
-.jm-nav-idx { flex: 0 0 auto; font-size: 10px; font-style: normal; font-weight: 700; color: #59d7ff;
-  padding-top: 1px; letter-spacing: 1px; }
+.jm-nav-idx { flex: 0 0 auto; font-size: 11.5px; font-style: normal; font-weight: 700; color: #59d7ff;
+  padding-top: 2px; letter-spacing: 1px; }
 .jm-nav-list li.done .jm-nav-idx { color: #52e09a; }
-.jm-nav-name { display: block; font-size: 12px; color: #e8ecf0; letter-spacing: .5px; }
+.jm-nav-name { display: block; font-size: 14.5px; color: #e8ecf0; letter-spacing: .5px; }
 .jm-nav-list li.done .jm-nav-name { color: #9dc4ad; text-decoration: line-through; text-decoration-color: rgba(82,224,154,.6); }
-.jm-nav-desc { margin: 2px 0 0; font-size: 10px; color: #93a6ba; line-height: 1.55; }
-.jm-nav-st { margin-left: auto; flex: 0 0 auto; font-size: 10px; font-style: normal; color: #8fa0b2; padding-top: 1px; }
+.jm-nav-desc { margin: 3px 0 0; font-size: 12px; color: #93a6ba; line-height: 1.6; }
+.jm-nav-st { margin-left: auto; flex: 0 0 auto; font-size: 11.5px; font-style: normal; color: #8fa0b2; padding-top: 2px; }
 .jm-nav-list li.cur .jm-nav-st { color: #59d7ff; }
 .jm-nav-list li.done .jm-nav-st { color: #52e09a; }
-.jm-nav-hint { margin: 10px 0 0; font-size: 9px; color: #75859a; letter-spacing: 1px; }
+.jm-nav-hint { margin: 12px 0 0; font-size: 10px; color: #75859a; letter-spacing: 1px; }
 
 /* ============ M 键港区地图 ============ */
 .jm-panel-map { width: auto; max-width: 92vw; }
-.jm-panel-map canvas { display: block; width: min(640px, 82vw, 106vh); height: auto; max-width: none; margin: 12px auto 0; border: 1px solid rgba(89,215,255,.35);
+.jm-panel-map canvas { display: block; width: min(760px, 88vw, 124vh); height: auto; max-width: none; margin: 12px auto 0; border: 1px solid rgba(89,215,255,.35);
   background: #0a0f16; box-shadow: inset 0 0 30px rgba(0,0,0,.55); image-rendering: auto; }
 .jm-panel-map .jm-panel-sub { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
 .jm-lg-dot { display: inline-block; width: 9px; height: 9px; margin-right: 5px; transform: rotate(45deg); vertical-align: -1px; }
@@ -442,3 +442,68 @@ body { overflow: hidden; background: #0b0d12 !important; }
 .jm-lg-enemy { border-radius: 50%; background: #ff5a52; box-shadow: 0 0 6px rgba(255,90,82,.8); transform: none; }
 .jm-panel-map { padding: 6px; width: auto; }
 .jm-panel-map canvas { margin: 0 auto; }
+
+/* 矮视口:任务面板紧凑版 */
+@media (max-height: 620px) {
+  .jm-nav-panel { width: 300px; padding: 12px 14px 10px; }
+  .jm-nav-head { font-size: 13px; }
+  #jm-nav-progress { font-size: 11.5px; }
+  .jm-nav-cur { margin-top: 7px; padding: 5px 8px; font-size: 12px; }
+  .jm-nav-list { gap: 8px; margin-top: 9px; }
+  .jm-nav-name { font-size: 13px; }
+  .jm-nav-desc { font-size: 11px; line-height: 1.5; }
+  .jm-nav-st, .jm-nav-idx { font-size: 10.5px; }
+  .jm-nav-rail { gap: 26px; }
+}
+
+/* ============================================================
+   Saltline 逆向融合 · v1.2 新增 HUD
+   伤害方向弧 / 弹药逐发条 / 大字警告 / 结算评级
+   (参数参照 Saltline artifact:saline h-arc/h-pips/h-warn/m-rating)
+   ============================================================ */
+
+/* ---------- 伤害方向弧:受击时指向火力来源,随转身跟踪 ---------- */
+.jm-arcs { position: absolute; inset: 0; z-index: 41; pointer-events: none; }
+
+/* ---------- 片状闪电白幕(SALTLINE_POST uFlash 的无后期等价) ---------- */
+.jm-flash { position: absolute; inset: 0; z-index: 43; pointer-events: none; opacity: 0;
+  background: rgb(214, 226, 255); mix-blend-mode: screen; will-change: opacity; }
+.jm-arc { position: absolute; left: 50%; top: 50%; width: min(72vh, 94vw); aspect-ratio: 1;
+  transform: translate(-50%, -50%); opacity: 0; will-change: transform, opacity; }
+.jm-arc svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.jm-arc path { fill: none; stroke: #ff5a52; stroke-width: 4; opacity: .9; }
+
+/* ---------- 大字警告横幅(增援来袭 / 撤离开启) ---------- */
+.jm-warn { position: absolute; left: 50%; top: 21%; transform: translateX(-50%); white-space: nowrap;
+  opacity: 0; z-index: 42; pointer-events: none; color: #ffb54d;
+  font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-weight: 700; font-size: clamp(20px, 3.6vw, 38px); line-height: 1; letter-spacing: .24em; margin-right: -.24em;
+  padding: 9px 4px 8px; border-top: 1px solid currentColor; border-bottom: 1px solid currentColor;
+  text-shadow: 0 0 2px rgba(0, 0, 0, .75), 0 1px 5px rgba(0, 0, 0, .55); }
+.jm-warn.on { animation: jm-warn 3.4s linear both; }
+@keyframes jm-warn { 0% { opacity: 0; } 8% { opacity: 1; } 82% { opacity: 1; } 100% { opacity: 0; } }
+
+/* ---------- 弹药逐发条(30/12 发竖条,低弹变红) ---------- */
+.jm-pips { display: flex; justify-content: flex-end; gap: 2px; margin: 7px 0 2px; }
+.jm-pips i { width: 3px; height: 11px; background: #e8ecf0; box-shadow: 0 0 2px rgba(0, 0, 0, .5); transition: background .12s; }
+.jm-pips i.jm-off { background: rgba(232, 236, 240, .2); box-shadow: none; }
+.jm-ammo.jm-low .jm-pips i:not(.jm-off) { background: #ff6b4a; }
+
+/* ---------- 结算评级(S/A/B/C) ---------- */
+.jm-rating { display: flex; align-items: baseline; justify-content: space-between; gap: 14px;
+  margin: 14px 0 2px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .12); }
+.jm-rating span { font-size: 12px; letter-spacing: 4px; color: #8a93a0; }
+.jm-rating b { font-family: Consolas, "Courier New", monospace; font-size: 46px; line-height: .9;
+  font-weight: 700; color: #ffb54d; letter-spacing: .08em; }
+.jm-rating b.jm-r-s { color: #52e09a; text-shadow: 0 0 14px rgba(82, 224, 154, .45); }
+.jm-rating b.jm-r-a { color: #59d7ff; }
+.jm-rating b.jm-r-c { color: #8a93a0; }
+
+@media (max-width: 700px) {
+  .jm-pips { display: none; } /* 小屏弹药盒空间紧张,大数字已足够:pips 仅桌面显示 */
+  .jm-rating b { font-size: 34px; }
+  .jm-warn { font-size: clamp(16px, 5vw, 26px); letter-spacing: .18em; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .jm-warn.on { animation: none; opacity: 1; }
+}

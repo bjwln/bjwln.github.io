@@ -157,7 +157,7 @@ description: 忙里偷闲的角落——每日资讯、月下问运势，摸鱼�
 <span class="m-card-tag">射击 · Three.js</span>
 <h2 class="m-card-title">几猫港区</h2>
 <span class="m-card-en">JIMAO PORT · FIRST-PERSON OPS</span>
-<p class="m-card-desc">雨没停,天没亮。港区防御系统失控,武装巡逻封锁了泊位——五分钟内切断堆场、仓库、码头三处中继,然后登船撤离。交火会暴露位置,枪法要快,脚步要轻。</p>
+<p class="m-card-desc">雨没停,天没亮。港区防御系统失控,武装巡逻封锁了泊位——五分钟内切断堆场、仓库、码头三处中继,然后登船撤离。锈犬巡地,夜鸥巡天,每断一处中继,增援都会循声而来。</p>
 <span class="m-card-btn m-btn-orange">开始行动 <i class="fas fa-arrow-right"></i></span>
 </div>
 <div class="m-card-art" aria-hidden="true">
