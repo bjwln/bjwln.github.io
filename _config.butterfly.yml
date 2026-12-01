@@ -289,6 +289,17 @@ aside:
   card_author:
     enable: true
     description:
+    # 联系方式按钮组(渲染在头像卡底部;配置了 contacts 时忽略下方 button)
+    contacts:
+      - icon: fab fa-github
+        label: GitHub · bjwln
+        link: https://github.com/bjwln
+      - icon: fas fa-envelope
+        label: 163 · tttychen@163.com
+        link: mailto:tttychen@163.com
+      - icon: fab fa-google
+        label: Gmail · xsbjwln@gmail.com
+        link: mailto:xsbjwln@gmail.com
     button:
       enable: true
       icon: fab fa-github

@@ -16,7 +16,13 @@ if theme.aside.card_author.enable
         .headline= _p('aside.categories')
         .length-num= site.categories.length
 
-    if theme.aside.card_author.button && theme.aside.card_author.button.enable
+    if theme.aside.card_author.contacts
+      .card-contact-list
+        each c in theme.aside.card_author.contacts
+          a.card-contact-item(href=c.link target="_blank" rel="noopener")
+            i(class=c.icon)
+            span= c.label
+    else if theme.aside.card_author.button && theme.aside.card_author.button.enable
       a#card-info-btn(href=url_for(theme.aside.card_author.button.link) target="_blank" rel="noopener")
         i(class=theme.aside.card_author.button.icon)
         span= theme.aside.card_author.button.text || _p('aside.card_author.button')

@@ -499,3 +499,19 @@ body {
     border-radius: 8px;
     background: #000;
 }
+
+/* ============ 头像卡联系方式按钮组(aside.card_author.contacts) ============ */
+.card-contact-list { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; padding: 0 1rem; }
+.card-contact-list .card-contact-item {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    background-color: var(--btn-bg, #1f1f1f); color: var(--btn-color, #fff);
+    border-radius: 7px; line-height: 2.2; font-size: 13px; letter-spacing: .5px;
+    transition: background-color .3s ease-in-out, transform .3s ease-in-out;
+    overflow: hidden; position: relative;
+}
+.card-contact-list .card-contact-item i { flex: 0 0 auto; }
+.card-contact-list .card-contact-item span {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+}
+.card-contact-list .card-contact-item:hover { background-color: var(--btn-hover-color, #3b3b3b); }
+[data-theme="dark"] .card-contact-list .card-contact-item { background-color: var(--btn-bg, #323232); }
