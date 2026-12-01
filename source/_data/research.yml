@@ -118,8 +118,8 @@ plans:
       - date: 2026-11-23
         title: RAG构建
         track: research
-        summary: 添加RAG功能
-        link: RAG构建，精神诊断的检索增强多智能体
+        summary: NeurIPS2025_MoodAngels_Retrieval-augmented_Multi-agent_Psychiatry_Diagnosis
+        link: 用于精神诊断的检索增强多智能体
         label: RAG参考论文
         order: 3
       - date: 2026-11-26
