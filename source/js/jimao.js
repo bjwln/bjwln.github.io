@@ -417,14 +417,14 @@ void main(){
   clearC += uSunCol * vec3(1.0, 0.86, 0.68) * (pow(s, 8.0) * 0.14 + pow(s, 64.0) * 0.55 + pow(s, 600.0) * 1.5 + pow(s, 6000.0) * 8.0);
 
   // ---- 云层:东西向条带 + 扭曲 fbm + 脊状云底 ----
-  vec2 cuv = d.xz / (h + 0.10) * vec2(0.62, 0.95);
+  vec2 cuv = d.xz / (h + 0.10) * vec2(0.42, 0.66);
   vec2 wind = vec2(-0.012, 0.004) * uTime;
   vec2 q = cuv + wind;
   float warp = fbm3(q * 0.45 + 7.1);
   vec2 qq = q + (warp - 0.5) * 1.3;
   float dens = fbm5(qq);
   float ridg = 1.0 - abs(2.0 * fbm3(qq * 3.1 + 5.0) - 1.0);
-  dens = dens * 0.86 + (ridg - 0.6) * 0.16 * smoothstep(0.03, 0.25, h);
+  dens = dens * 0.9 + (ridg - 0.6) * 0.07 * smoothstep(0.03, 0.25, h);
   float big = n2(q * 0.19 + 3.7);
   float body = dens * 0.74 + big * 0.36;
   float cov = smoothstep(0.31, 0.50, body);
@@ -444,7 +444,7 @@ void main(){
   float densS = fbm5(qq + sd * 0.22);
   float relief = clamp((dens - densS) * 4.5 + 0.5, 0.0, 1.0);
   float thick = smoothstep(0.40, 0.72, body);
-  vec3 cool = mix(vec3(0.21, 0.25, 0.30), vec3(0.048, 0.060, 0.082), thick);
+  vec3 cool = mix(vec3(0.175, 0.215, 0.275), vec3(0.036, 0.047, 0.068), thick);
   cool *= 0.55 + 0.9 * relief * relief;
   cool += vec3(0.07, 0.10, 0.15) * pow(1.0 - thick, 3.0);
   // 缺口方向掠过云底的暖光:越近太阳、越近云盖边缘越强
@@ -888,11 +888,11 @@ function slAddFx(m, wet, macro) {
    低频噪声场(色差 / 锈 / 流痕 / 凹陷)按 2×2 块计算以控制启动耗时;瓦楞轮廓逐像素解析求值 */
 const CONTAINER_TILE = 6.06;
 function makeContainerSet() {
-  const W = 1152, H = 492, ppm = W / CONTAINER_TILE;   // ≈190 px/m,每个瓦楞周期 53px
+  const W = 1536, H = 656, ppm = W / CONTAINER_TILE;   // ≈253 px/m,每个瓦楞周期 43px(原版肋条约 17cm 一道)
   const mk = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; };
   const ca = mk(), co = mk(), cn = mk(), cs = mk();
   const ga = ca.getContext('2d'), go = co.getContext('2d'), gn = cn.getContext('2d'), gs = cs.getContext('2d');
-  const P = .279, D = .036;   // 瓦楞周期 / 深(m)
+  const P = .168, D = .022;   // 瓦楞周期 / 深(m):密而浅,原版是柔和的竖向明暗条
   const phase = mx => { let ph = ((mx - .16) / P) % 1; if (ph < 0) ph += 1; return ph; };
   const prof = ph => (ph < .25 ? 1 : ph < .5 ? 1 - (ph - .25) / .25 : ph < .75 ? 0 : (ph - .75) / .25);
   const frame = (mx, my) => ss(.13, .19, mx) * (1 - ss(5.87, 5.93, mx)) * ss(.13, .19, my) * (1 - ss(2.41, 2.47, my));
@@ -928,8 +928,8 @@ function makeContainerSet() {
     let nx = -hx, ny = -hy, nz = 1; const nl = Math.hypot(nx, ny, nz); nx /= nl; ny /= nl; nz /= nl;
     N[i4] = (nx * .5 + .5) * 255; N[i4 + 1] = (ny * .5 + .5) * 255; N[i4 + 2] = (nz * .5 + .5) * 255; N[i4 + 3] = 255;
     // 面片明暗(烘进 alpha = 底色权重)与腔体 AO:让肋条在纯天光下也读得出棱
-    let a = 1 - f * (slope * .2 + inner * .38);
-    const ao = 1 - f * (slope * .22 + inner * .46) - ss(2.05, 2.44, my) * .2 * f;
+    let a = 1 - f * (slope * .12 + inner * .24);
+    const ao = 1 - f * (slope * .14 + inner * .3) - ss(2.05, 2.44, my) * .2 * f;
     let rough = .6 + inner * .06 * f, metal = .06;
     const mac = nMac[hi], mac2 = nMac2[hi];
     a *= .9 + mac * .2; rough += (mac2 - .5) * .12;
@@ -952,22 +952,22 @@ function makeContainerSet() {
   // 喷涂字层(白漆,带磨损)。px/py:米 → 像素,原点在贴图左下
   const px = m => m * ppm, py = m => H - m * ppm;
   gs.fillStyle = '#fff'; gs.textBaseline = 'alphabetic';
-  gs.font = '900 74px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif';
-  gs.fillText('几猫航运', px(.6), py(1.02));
-  gs.font = '700 20px "Arial Narrow", "Bahnschrift", Impact, sans-serif';
-  gs.fillText('JIMAO SHIPPING LINE', px(.63), py(.74));
   // 猫头标记
-  const cx = px(3.55), cy = py(1.22), R = 30;
+  const cx = px(.78), cy = py(1.3), R = 46;
   gs.beginPath();
-  gs.moveTo(cx - R, cy + 4); gs.lineTo(cx - R * .78, cy - R * .95); gs.lineTo(cx - R * .25, cy - R * .6);
-  gs.lineTo(cx + R * .25, cy - R * .6); gs.lineTo(cx + R * .78, cy - R * .95); gs.lineTo(cx + R, cy + 4);
-  gs.arc(cx, cy + 4, R, 0, Math.PI); gs.closePath(); gs.fill();
+  gs.moveTo(cx - R, cy + 6); gs.lineTo(cx - R * .78, cy - R * .95); gs.lineTo(cx - R * .25, cy - R * .6);
+  gs.lineTo(cx + R * .25, cy - R * .6); gs.lineTo(cx + R * .78, cy - R * .95); gs.lineTo(cx + R, cy + 6);
+  gs.arc(cx, cy + 6, R, 0, Math.PI); gs.closePath(); gs.fill();
+  gs.font = '900 122px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif';
+  gs.fillText('几猫航运', px(1.42), py(1.1));
+  gs.font = '700 30px "Bahnschrift", "Arial Narrow", Impact, sans-serif';
+  gs.fillText('JIMAO SHIPPING LINE', px(1.46), py(.72));
   gs.textAlign = 'right';
-  gs.font = '700 40px "Arial Narrow", "Bahnschrift", Consolas, monospace';
-  gs.fillText('JMAU 402117 6', px(5.4), py(2.0));
-  gs.font = '600 19px Consolas, monospace';
-  gs.fillText('22G1', px(5.4), py(1.68));
-  gs.fillText('MAX GROSS 30,480 KG', px(5.4), py(.42));
+  gs.font = '700 54px "Bahnschrift", "Arial Narrow", Consolas, monospace';
+  gs.fillText('JMAU 402117 6', px(5.5), py(2.02));
+  gs.font = '600 25px Consolas, monospace';
+  gs.fillText('22G1', px(5.5), py(1.66));
+  gs.fillText('MAX GROSS 30,480 KG', px(5.5), py(.4));
   // 划痕露底
   gs.lineCap = 'round';
   for (let i = 0; i < 30; i++) {
@@ -1017,14 +1017,6 @@ function texStar() {
   g.fillStyle = gr; g.fillRect(-32, -32, 64, 64);
   g.fillStyle = 'rgba(255,230,180,.95)';
   for (let i = 0; i < 4; i++) { g.rotate(Math.PI / 2); g.beginPath(); g.moveTo(0, -3); g.lineTo(26, 0); g.lineTo(0, 3); g.fill(); }
-  return new THREE.CanvasTexture(c);
-}
-function texRing() {
-  const c = document.createElement('canvas'); c.width = c.height = 64;
-  const g = c.getContext('2d');
-  g.strokeStyle = 'rgba(255,90,50,.95)'; g.lineWidth = 5;
-  g.beginPath(); g.arc(32, 32, 22, 0, 7); g.stroke();
-  g.fillStyle = 'rgba(255,90,50,.95)'; g.beginPath(); g.arc(32, 32, 4.5, 0, 7); g.fill();
   return new THREE.CanvasTexture(c);
 }
 function texLabel(text, color) {
@@ -1129,7 +1121,7 @@ function texStencil(main, sub, color) {
 const worldGroup = new THREE.Group(); scene.add(worldGroup);
 const occluders = [];   // 敌人视线遮挡体
 const colliders = [];   // {x0,x1,z0,z1} 圆柱碰撞盒(XZ 平面)
-const palette = ['#7e3524', '#2a3d78', '#48543a', '#7d5530', '#45494f', '#27505a'];   // 铁锈红 / 藏青 / 橄榄 / 赭黄 / 深灰 / 墨青
+const palette = ['#8a4526', '#22405a', '#2f5f55', '#4f6478', '#6a5c32', '#8c8674'];   // 锈橙 / 藏青青 / 青绿 / 灰蓝 / 橄榄褐 / 米灰(对照原版实拍)   // 铁锈红 / 藏青 / 橄榄 / 赭黄 / 深灰 / 墨青
 let groundMesh = null, seaMesh = null;
 
 /* ---------- 平面反射:一面镜像相机 + 低分辨率 RT,供海面着色器与地面(GROUND_OUT)采样 ---------- */
@@ -1334,15 +1326,15 @@ vec2 gXZ = vGWorld.xz;
 float gGrain = gFbm(gXZ * 2.7);
 float gPatch = gFbm(gXZ * 0.33 + 0.21);
 float gMacro = gFbm(gXZ * 0.045 + 0.37);
-float gPn = gFbm2(gXZ * 0.03 + 0.13);
+float gPn = gFbm2(gXZ * 0.016 + 0.13);   // 水洼成片而不是碎点
 // 一直在下雨:整片浸透,低洼处积成大块水洼(边缘渐变),浸透区里另有薄水膜
-gPuddle = smoothstep(0.5, 0.6, gPn);
+gPuddle = smoothstep(0.70, 0.84, gPn);
 gSoak = 1.0 - gPuddle;
-gFilm = smoothstep(0.4, 0.46, gPn) * (1.0 - smoothstep(0.46, 0.5, gPn));
+gFilm = smoothstep(0.52, 0.58, gPn) * (1.0 - smoothstep(0.58, 0.61, gPn));
 float gDamp = 1.0;
-vec3 gAlb = mix(vec3(0.072, 0.074, 0.079), vec3(0.1, 0.1, 0.105), gGrain);
+vec3 gAlb = mix(vec3(0.165, 0.168, 0.175), vec3(0.215, 0.215, 0.222), gGrain);
 gAlb *= (0.84 + 0.32 * gPatch) * (0.86 + 0.28 * gMacro);
-gAlb = mix(gAlb, gAlb * 0.6 + vec3(0.004, 0.0055, 0.006), gSoak);
+gAlb = mix(gAlb, gAlb * 0.80 + vec3(0.004, 0.005, 0.0055), gSoak);
 // 主路标线(与旧面片同位):黄虚线 / 两侧黄实线 / 白色斑马条,带磨损
 {
   float u = gXZ.x + 75.5;
@@ -1358,11 +1350,11 @@ gAlb = mix(gAlb, gAlb * 0.6 + vec3(0.004, 0.0055, 0.006), gSoak);
 // 裂缝与油渍暗带
 gAlb *= 1.0 - 0.55 * smoothstep(0.035, 0.0, abs(gFbm(gXZ * 0.9 + 0.7) - 0.5));
 gAlb *= 1.0 - 0.2 * smoothstep(0.55, 0.75, gFbm(gXZ * 0.12 + 0.9));
-gAlb = mix(gAlb, vec3(0.012, 0.014, 0.015), gPuddle);
+gAlb = mix(gAlb, vec3(0.028, 0.03, 0.032), gPuddle);
 diffuseColor.rgb *= gAlb;`;
 const GROUND_ROUGH = /* glsl */`
 float roughnessFactor = 0.62 + (gGrain - 0.5) * 0.12;
-roughnessFactor = mix(roughnessFactor, 0.27 + (gGrain - 0.5) * 0.08, gSoak * 0.9);
+roughnessFactor = mix(roughnessFactor, 0.42 + (gGrain - 0.5) * 0.10, gSoak * 0.9);
 roughnessFactor = mix(roughnessFactor, 0.2, gFilm);
 roughnessFactor = mix(clamp(roughnessFactor, 0.14, 1.0), 0.05, gPuddle);`;
 const GROUND_NORMAL = /* glsl */`
@@ -1400,7 +1392,7 @@ const GROUND_OUT = /* glsl */`
   gRuv += clamp(gTilt, -0.12, 0.12) * 0.5;
   // 模糊级:干地最糊,浸透 / 水膜渐清,水洼最清;掠射角更清
   float gLodD = mix(3.4, 2.2, pow(1.0 - gVy, 5.0));
-  float gLod = mix(mix(gLodD, min(gLodD, 2.2), gSoak), 0.7, gPuddle);
+  float gLod = mix(mix(gLodD, min(gLodD, 2.4), gSoak), 0.25, gPuddle);
   vec2 gSt = vec2(0.0, 0.004 + (1.0 - gPuddle) * 0.02);
   vec2 gLo = vec2(0.002), gHi = vec2(0.998);
   vec3 gPr = texture2D(tRefl, clamp(gRuv, gLo, gHi), gLod).rgb * 0.5
@@ -1408,7 +1400,7 @@ const GROUND_OUT = /* glsl */`
            + texture2D(tRefl, clamp(gRuv - gSt * 0.6, gLo, gHi), gLod + 0.6).rgb * 0.25;
   gPr = min(gPr, vec3(48.0));
   float gGraz = pow(1.0 - gVy, 5.0);
-  float gPw = gPuddle * 0.5 + gSoak * 0.4 * (0.35 + 0.65 * gGraz) + gFilm * 0.06 + 0.03;
+  float gPw = gPuddle * 0.42 + gSoak * 0.08 * (0.25 + 0.75 * gGraz) + gFilm * 0.05 + 0.02;
   outgoingLight = mix(outgoingLight, gPr, clamp(gPw, 0.0, 0.95) * uReflOn);
   gl_FragColor = vec4(outgoingLight, diffuseColor.a);
 }`;
@@ -3117,29 +3109,933 @@ let recoilPitch = 0, recoilHeat = 0, gunKick = 0, spreadVis = .012;
 // 键盘视角/备用开火(鼠标输入被面板拦截时仍可完整游玩)
 let kbLeft = false, kbRight = false, kbUp = false, kbDown = false;
 let reloading = false, reloadT = 0;
+
+/* ============================================================
+   原版 Saltline · PAC-9 程序化枪模(移植)
+   机器生成:从原版包按原始顺序抽取,内部保留压缩后的名字,勿手改。
+   接口 SLGUN:{ build 枪体 7 组几何, hands 手套, markings 铭牌贴花, lens 红点镜片,
+                flash 枪口焰, detail 微表面着色注入, GUN 尺寸参数, wet 雨水湿度 }
+   three 别名:et BufferAttribute / He Float32BufferAttribute / nt BufferGeometry / un BoxGeometry /
+   ji Shape / or Path / Ae Vector2 / rr ExtrudeGeometry / H0 ShapeGeometry / W Vector3 / Ye Matrix4 /
+   In Euler / Lt Quaternion / Jr CatmullRomCurve3 / Kr TubeGeometry / Qe Mesh / Qt MeshStandardMaterial /
+   Nn MeshBasicMaterial / zn ShaderMaterial / Ve Color / xs CanvasTexture
+   r152 适配:镜片 / 枪口焰着色器末尾的 colorspace_fragment(r154 起的名字)换成 encodings_fragment
+   ============================================================ */
+const SLGUN = (() => {
+  const et = THREE.BufferAttribute, He = THREE.Float32BufferAttribute, nt = THREE.BufferGeometry, un = THREE.BoxGeometry;
+  const oa = new THREE.Vector3();
+  const ji = THREE.Shape, or = THREE.Path, Ae = THREE.Vector2, rr = THREE.ExtrudeGeometry, H0 = THREE.ShapeGeometry;
+  const W = THREE.Vector3, Ye = THREE.Matrix4, In = THREE.Euler, Lt = THREE.Quaternion;
+  const Jr = THREE.CatmullRomCurve3, Kr = THREE.TubeGeometry;
+  const Qe = THREE.Mesh, Qt = THREE.MeshStandardMaterial, Nn = THREE.MeshBasicMaterial, zn = THREE.ShaderMaterial;
+  const Ve = THREE.Color, xs = THREE.CanvasTexture;
+  const Sn = 2, hr = 2, wr = 0, Ki = 1, Vn = "srgb", Ln = 1008;
+  const Mn = { dir: new W(0.916, 0.225, 0.331).normalize(), color: new Ve(1, 0.72, 0.42), intensity: 9 };
+  const en = { zenith: new Ve(0.055, 0.085, 0.13), horizon: new Ve(0.95, 0.55, 0.28), horizonAway: new Ve(0.16, 0.22, 0.3), fog: new Ve(0.42, 0.47, 0.52) };
+  var im = (i, e, t) => {
+    let n = Math.sin(i * 12.9898 + e * 78.233 + t * 37.719) * 43758.5453;
+    return n - Math.floor(n);
+  };
+  var cC = (i, e, t) => Math.max(Math.abs(i), Math.abs(e), Math.abs(t)) < 0.95;
+  var b_ = (i, e, t) => {
+    let n = Math.abs(t);
+    return n > 0.15 && n < 0.95;
+  };
+  function sm(i, e, t = 0, n = null) {
+    let s = i.attributes.position, o = i.attributes.normal, r = s.count, a = new Float32Array(r * 3);
+    for (let l = 0; l < r; l++) {
+      let c = s.getX(l), u = s.getY(l), h = s.getZ(l), f = 0.9 + 0.2 * im(Math.round(c * 70), Math.round(u * 70), Math.round(h * 70));
+      if (t > 0 && n && n(o.getX(l), o.getY(l), o.getZ(l))) {
+        let p = im(Math.round(c * 300), Math.round(u * 300), Math.round(h * 300));
+        {
+          let d = Math.max(0, p - 0.84) / 0.16;
+          f *= 1 + t * 1.6 * d * d;
+        }
+      }
+      a[l * 3] = e[0] * f, a[l * 3 + 1] = e[1] * f, a[l * 3 + 2] = e[2] * f;
+    }
+    return i.setAttribute("color", new et(a, 3)), i;
+  }
+  var y_ = new In();
+  var uC = new Ye();
+  function Rt(i, e, t, n, s, o, r, a, l = 0, c = null) {
+    let u = Wi(i, e, t, n);
+    return sm(u, a, l, cC), c && (y_.set(c[0], c[1], c[2]), u.applyMatrix4(uC.makeRotationFromEuler(y_))), u.translate(s, o, -r), u;
+  }
+  function hC(i, e) {
+    let t = new ji();
+    if (i.forEach((n, s) => s ? t.lineTo(n[0], n[1]) : t.moveTo(n[0], n[1])), t.closePath(), e) for (let n of e) t.holes.push(new or(n.map((s) => new Ae(s[0], s[1]))));
+    return t;
+  }
+  function __(i, e, t, n) {
+    return new rr(hC(i, n), { depth: Math.max(1e-4, e - 2 * t), bevelEnabled: t > 0, bevelThickness: t, bevelSize: t, bevelOffset: -t, bevelSegments: 1, steps: 1, curveSegments: 6 });
+  }
+  function M_(i) {
+    i.computeBoundingBox();
+    let e = i.boundingBox.min.z, t = i.boundingBox.max.z, n = i.attributes.position, s = i.attributes.normal;
+    for (let o = 0; o < n.count; o++) {
+      let r = s.getZ(o), a = Math.abs(r);
+      if (a < 0.15 || a > 0.95) continue;
+      let l = n.getZ(o);
+      if (Math.abs(l - e) < 1e-6 || Math.abs(l - t) < 1e-6) s.setXYZ(o, 0, 0, Math.sign(r));
+      else {
+        let c = Math.hypot(s.getX(o), s.getY(o)) || 1;
+        s.setXYZ(o, s.getX(o) / c, s.getY(o) / c, 0);
+      }
+    }
+    return i;
+  }
+  function xr(i, e, t, n, s, o = 0, r = null) {
+    let a = __(i, t - e, n, r);
+    return sm(a, s, o, b_), M_(a), a.translate(0, 0, e + n), a.rotateY(Math.PI / 2), a;
+  }
+  function qo(i, e, t, n, s, o = 0, r = null) {
+    let a = __(i, t - e, n, r);
+    return sm(a, s, o, b_), M_(a), a.translate(0, 0, -t + n), a;
+  }
+  function Cn(i, e, t, n = 0, s = 0, o = 0, r = null) {
+    let a = [], l = [], c = [], u = [], h = 0;
+    for (let p = 0; p < i.length - 1; p++) {
+      let [d, v] = i[p], [g, x] = i[p + 1], y = g - d, b = x - v, m = Math.hypot(y, b);
+      if (m < 1e-7) continue;
+      let A = b / m, _ = -y / m, M = Math.abs(A) > 0.25 && Math.abs(_) > 0.25;
+      for (let E = 0; E <= e; E++) {
+        let w = E / e * Math.PI * 2, S = Math.cos(w), z = Math.sin(w);
+        for (let H = 0; H < 2; H++) {
+          let O = H ? g : d, q = H ? x : v, U = s + O * S, T = o + O * z, D = -q;
+          a.push(U, T, D), l.push(A * S, A * z, -_);
+          let C = 0.9 + 0.2 * im(Math.round(q * 150), Math.round(w * 3), p);
+          if (M && n > 0) {
+            let j = im(E * 7.1, p * 3.3, q * 100);
+            {
+              let N = Math.max(0, j - 0.84) / 0.16;
+              C *= 1 + n * 1.6 * N * N;
+            }
+          }
+          let G = r ? r(O, q, t) : t;
+          c.push(G[0] * C, G[1] * C, G[2] * C);
+        }
+      }
+      for (let E = 0; E < e; E++) {
+        let w = h + E * 2, S = w + 2, z = w + 1, H = w + 3;
+        u.push(w, z, S, S, z, H);
+      }
+      h += (e + 1) * 2;
+    }
+    let f = new nt();
+    return f.setAttribute("position", new He(a, 3)), f.setAttribute("normal", new He(l, 3)), f.setAttribute("color", new He(c, 3)), f.setAttribute("uv", new He(new Float32Array(a.length / 3 * 2), 2)), f.setIndex(u), f;
+  }
+  function Fi(i, e, t, n, s, o, r = 12, a = 0) {
+    let l = Math.min(i * 0.25, e * 0.25), c = e / 2, u = Cn([[0, -c], [i - l, -c], [i, -c + l], [i, c - l], [i - l, c], [0, c]], r, o, a);
+    return u.rotateY(Math.PI / 2), u.translate(t, n, -s), u;
+  }
+  function Dv(i, e, t, n, s = 4) {
+    let o = [], r = n / 2, a = t / 2 - r;
+    for (let l = 0; l <= s; l++) {
+      let c = -Math.PI / 2 + l / s * Math.PI;
+      o.push([i + a + Math.cos(c) * r, e + Math.sin(c) * r]);
+    }
+    for (let l = 0; l <= s; l++) {
+      let c = Math.PI / 2 + l / s * Math.PI;
+      o.push([i - a + Math.cos(c) * r, e + Math.sin(c) * r]);
+    }
+    return o;
+  }
+  var fC = (i, e, t, n, s) => [[i + s, e], [t - s, e], [t, e + s], [t, n - s], [t - s, n], [i + s, n], [i, n - s], [i, e + s]];
+  var mi = { name: "PAC-9 Longshore", muzzle: [0, 0, -0.531], eject: [0.023, 4e-3, -0.028], sightY: 0.069, lensF: 0.0285, window: [[-0.016, 0.057], [0.016, 0.057], [0.016, 0.0772], [0.0122, 0.081], [-0.0122, 0.081], [-0.016, 0.0772]], magPos: [0, -0.02, -0.0665], boltTravel: 0.062, railTop: 0.0435, grip: [0, -0.1, 0.073], handguard: [0, 0, -0.255], handguardR: 0.021, handlePos: [-0.026, 7e-3, -0.078], squeeze: 0.86 };
+  function w_() {
+    let i = [1, 1, 1], e = [1, 1, 1], t = [5.5, 5.5, 5.7], n = [0.4, 0.4, 0.42], s = [1, 1, 1], o = [0.022, 0.022, 0.023], r = [], a = [], l = [], c = [], u = [], h = [], f = [], p = 9, d = 5, v = 0.6, g = [[-0.1, -0.02], [0.1, -0.02], [0.1, 0.027], [0.093, 0.034], [-0.088, 0.034], [-0.1, 0.024]];
+    r.push(xr(g, 0, 0.0205, 14e-4, i, p, [fC(-0.012, -0.01, 0.06, 0.012, 3e-3)])), r.push(xr(g, -0.0205, 0, 14e-4, i, p, [Dv(0.032, 7e-3, 0.112, 75e-4, 4)])), a.push(Rt(4e-3, 0.036, 0.19, 5e-4, -0.0135, 6e-3, 0, n)), a.push(Rt(4e-3, 0.012, 0.19, 5e-4, 0.0145, 0.022, 0, n)), a.push(Rt(4e-3, 8e-3, 0.19, 5e-4, 0.0145, -0.014, 0, n)), a.push(Cn([[0, 0.058], [0.0128, 0.058], [0.0128, 0.099], [0, 0.099]], 16, [0.8, 0.8, 0.82])), r.push(Rt(9e-3, 0.02, 0.018, 3e-3, 0.0225, 4e-3, -0.026, i, p, [0, -0.35, 0])), r.push(Cn([[0, -0.086], [62e-4, -0.086], [72e-4, -0.084], [72e-4, -0.06], [45e-4, -0.057], [0, -0.057]], 12, i, p, 0.0215, 0.012)), a.push(Cn([[0, -0.094], [48e-4, -0.094], [55e-4, -0.092], [55e-4, -0.086], [0, -0.086]], 12, t, 0, 0.0215, 0.012)), r.push(Rt(4e-3, 0.012, 0.05, 15e-4, -0.0212, -6e-3, -0.055, i, p)), r.push(Rt(4e-3, 6e-3, 0.15, 15e-4, -0.0212, 0.0215, 0.012, i, p)), r.push(Rt(3e-3, 0.01, 0.03, 1e-3, 0.0212, 0.022, 0.075, i, p)), r.push(qo([[-78e-4, 0.0335], [78e-4, 0.0335], [0.0106, 0.0402], [-0.0106, 0.0402]], -0.096, 0.397, 5e-4, i, 0));
+    let x = [[-0.0102, 0.0398], [0.0102, 0.0398], [0.0106, 0.0408], [84e-4, 0.0435], [-84e-4, 0.0435], [-0.0106, 0.0408]];
+    for (let F = 0; F < 49; F++) {
+      let X = -0.094 + F * 0.01;
+      r.push(qo(x, X, X + 48e-4, 8e-4, i, p));
+    }
+    let y = [[-0.1, -0.021], [0.099, -0.021], [0.101, -0.03], [0.098, -0.088], [0.036, -0.082], [0.031, -0.058], [-0.03, -0.058], [-0.04, -0.066], [-0.078, -0.055], [-0.1, -0.044]];
+    l.push(xr(y, -0.019, 0.019, 14e-4, s, v)), l.push(Rt(0.043, 0.01, 0.066, 2e-3, 0, -0.0835, 0.0668, s, v, [-0.095, 0, 0])), l.push(Rt(0.0405, 0.052, 5e-3, 8e-4, 0, -0.052, 0.0975, s, v)), l.push(Rt(0.0405, 0.04, 5e-3, 8e-4, 0, -0.048, 0.0345, s, v)), a.push(Fi(38e-4, 0.0396, 0, -0.031, -0.086, t, 12)), a.push(Fi(38e-4, 0.0396, 0, -0.029, 0.087, t, 12)), a.push(Fi(22e-4, 0.0392, 0, -0.04, -0.012, t, 8)), a.push(Fi(22e-4, 0.0392, 0, -0.032, -0.032, t, 8));
+    for (let F of [-1, 1]) a.push(Fi(68e-4, 4e-3, F * 0.0205, -0.036, -0.048, e, 14, d)), a.push(Rt(4e-3, 6e-3, 0.024, 15e-4, F * 0.0228, -0.036, -0.036, e, d, [0.5, 0, 0]));
+    a.push(Rt(45e-4, 0.024, 0.013, 15e-4, -0.0212, -0.03, 0.022, e, d));
+    for (let F = 0; F < 4; F++) a.push(Rt(12e-4, 2e-3, 0.012, 5e-4, -0.0238, -0.021 - F * 45e-4, 0.022, e, d));
+    a.push(Fi(58e-4, 5e-3, 0.0205, -0.042, 0.016, e, 12, d)), l.push(Rt(4e-3, 4e-3, 0.026, 8e-4, 0.0205, -0.051, 0.016, s, v)), l.push(Rt(4e-3, 0.02, 4e-3, 8e-4, 0.0205, -0.043, 0.027, s, v)), l.push(xr([[0.033, -0.056], [0.033, -0.093], [0.024, -0.1005], [-0.031, -0.1005], [-0.041, -0.09], [-0.041, -0.06]], -85e-4, 85e-4, 8e-4, s, v, [[[0.028, -0.059], [0.028, -0.091], [0.022, -0.096], [-0.029, -0.096], [-0.036, -0.088], [-0.036, -0.061]]])), a.push(xr([[-6e-3, -0.057], [4e-3, -0.057], [3e-3, -0.069], [65e-4, -0.079], [0.01, -0.086], [65e-4, -0.088], [1e-3, -0.081], [-4e-3, -0.07]], -32e-4, 32e-4, 8e-4, t, 0)), l.push(xr([[-0.038, -0.05], [-0.045, -0.074], [-0.049, -0.086], [-0.049, -0.1], [-0.054, -0.112], [-0.057, -0.13], [-0.064, -0.158], [-0.11, -0.152], [-0.102, -0.112], [-0.096, -0.082], [-0.095, -0.064], [-0.103, -0.046], [-0.08, -0.044]], -0.0165, 0.0165, 5e-3, s, v));
+    for (let F = 0; F < 9; F++) {
+      let X = -0.078 - F * 82e-4, ne = -0.073 + (X + 0.078) * 0.26;
+      l.push(Rt(0.0345, 28e-4, 0.03, 1e-3, 0, X, ne, s, v, [-0.25, 0, 0]));
+    }
+    for (let F = 0; F < 7; F++) {
+      let X = -0.078 - F * 0.01, ne = -0.098 + (X + 0.078) * 0.14;
+      l.push(Rt(0.022, 45e-4, 6e-3, 15e-4, 0, X, ne, s, v, [-0.14, 0, 0]));
+    }
+    l.push(Rt(0.035, 6e-3, 0.05, 2e-3, 0, -0.157, -0.087, s, v, [0.13, 0, 0])), a.push(Fi(3e-3, 0.034, 0, -0.15, -0.085, t, 8));
+    let b = mi.handguardR, m = 885e-5, A = 28e-4, _ = 0.101, M = 0.398, E = [[_, -m], [M, -m], [M, m], [_, m]];
+    for (let F = 0; F < 8; F++) {
+      let X = [];
+      if (F === 0 || F === 4 || F === 6) for (let $ = 0; $ < 6; $++) X.push(Dv(0.13 + $ * 0.047, 0, 0.032, 7e-3, 4));
+      else if (F !== 2) for (let $ = 0; $ < 10; $++) {
+        let ue = 0.124 + $ * 0.027;
+        F === 3 && ue > 0.3 || X.push(Dv(ue, 0, 0.013, 52e-4, 3));
+      }
+      let ne = xr(E, b - A, b, 9e-4, i, p, X);
+      ne.rotateZ(F * Math.PI / 4), r.push(ne);
+      let re = (F + 0.5) * Math.PI / 4;
+      r.push(Cn([[0, _], [3e-3, _], [3e-3, M], [0, M]], 8, i, 0, Math.cos(re) * 0.0197, Math.sin(re) * 0.0197));
+    }
+    r.push(qo([[-88e-4, 0.02], [88e-4, 0.02], [0.0106, 0.029], [82e-4, 0.0338], [-82e-4, 0.0338], [-0.0106, 0.029]], 0.1012, 0.3978, 12e-4, i, p)), r.push(Cn([[0.016, 0.096], [0.0238, 0.096], [0.0243, 0.0966], [0.0243, 0.106], [0.0232, 0.1075], [0.016, 0.1075]], 24, i, p)), r.push(Cn([[0.018, 0.3985], [0.0224, 0.3985], [0.0224, 0.4003], [0.0218, 0.401], [0.018, 0.401], [0.018, 0.3985]], 8, i, p));
+    for (let F of [-1, 1]) for (let X of [0.112, 0.126]) a.push(Fi(24e-4, 24e-4, F * 0.0212, -4e-3, X, t, 10));
+    for (let F of [0.115, 0.215, 0.3, 0.385]) for (let X of [-1, 1]) a.push(Cn([[0, -8e-4], [17e-4, -8e-4], [2e-3, -4e-4], [2e-3, 6e-4], [0, 6e-4]], 8, t, 0, 0, 0).rotateX(Math.PI / 2).translate(X * 98e-4, 0.0312, -F));
+    {
+      let X = [qo([[-78e-4, 0.0206], [78e-4, 0.0206], [0.0106, 0.0242], [-0.0106, 0.0242]], 0.318, 0.396, 5e-4, i, 0)];
+      for (let ne = 0; ne < 8; ne++) {
+        let re = 0.319 + ne * 0.01;
+        X.push(qo(x.map(($) => [$[0], $[1] - 0.016]), re, re + 48e-4, 5e-4, i, p));
+      }
+      for (let ne of X) ne.rotateZ(Math.PI / 4), r.push(ne);
+    }
+    {
+      let F = [];
+      for (let X = 0; X < 4; X++) {
+        let ne = 0.352 + X * 0.01;
+        F.push(qo(x.map((re) => [re[0], re[1] - 0.016]), ne, ne + 48e-4, 5e-4, i, p));
+      }
+      F.push(qo([[-78e-4, 0.0206], [78e-4, 0.0206], [0.0106, 0.0242], [-0.0106, 0.0242]], 0.35, 0.392, 5e-4, i, 0));
+      for (let X of F) X.rotateZ(Math.PI), r.push(X);
+    }
+    l.push(xr([[0.35, -0.026], [0.392, -0.026], [0.388, -0.036], [0.372, -0.05], [0.362, -0.05], [0.354, -0.036]], -0.011, 0.011, 3e-3, s, v)), l.push(xr([[0.2395, -0.0215], [0.2725, -0.0215], [0.2725, -0.03], [0.27, -0.092], [0.2665, -0.0965], [0.2455, -0.0975], [0.242, -0.093], [0.2395, -0.03]], -0.014, 0.014, 45e-4, s, v));
+    for (let F = 0; F < 6; F++) l.push(Rt(0.0292, 22e-4, 0.0315, 8e-4, 0, -0.04 - F * 85e-4, 0.256 - F * 3e-4, s, v));
+    l.push(Rt(0.03, 5e-3, 0.04, 15e-4, 0, -0.024, 0.256, s, v)), a.push(Fi(3e-3, 0.031, 0, -0.025, 0.256, t, 10)), a.push(Cn([[0.0115, 0.095], [0.0115, 0.15], [95e-4, 0.153], [95e-4, 0.285], [9e-3, 0.288], [9e-3, 0.322], [86e-4, 0.326], [86e-4, 0.435], [92e-4, 0.437], [92e-4, 0.453], [75e-4, 0.455], [75e-4, 0.461]], 20, e, d)), a.push(Cn([[92e-4, 0.286], [0.0135, 0.286], [0.0142, 0.2875], [0.0142, 0.3165], [0.0135, 0.318], [92e-4, 0.318]], 16, e, d)), a.push(Rt(0.014, 9e-3, 0.03, 2e-3, 0, 0.0145, 0.302, e, d)), a.push(Cn([[0, 0.1], [26e-4, 0.1], [26e-4, 0.3], [0, 0.3]], 8, t, 0, 0, 0.0172)), a.push(Fi(2e-3, 0.0145, 0, 0.012, 0.308, t, 6)), a.push(Cn([[75e-4, 0.459], [0.0108, 0.459], [0.0116, 0.4605], [0.0116, 0.477], [0.011, 0.478], [52e-4, 0.478]], 20, e, d)), a.push(Cn([[52e-4, 0.477], [52e-4, 0.517]], 12, n));
+    for (let F of [0.4865, 0.4965, 0.5065]) a.push(Cn([[52e-4, F - 19e-4], [0.011, F - 19e-4], [0.0116, F - 12e-4], [0.0116, F + 12e-4], [0.011, F + 19e-4], [52e-4, F + 19e-4]], 20, e, d));
+    a.push(Cn([[52e-4, 0.5145], [0.011, 0.5145], [0.0116, 0.5155], [0.0116, 0.527], [0.0102, 0.5305], [48e-4, 0.5305], [36e-4, 0.526], [36e-4, 0.495]], 20, e, d, 0, 0, (F, X, ne) => F < 47e-4 ? [0.25, 0.25, 0.25] : ne));
+    for (let F of [-1, 1]) a.push(Rt(0.0125, 42e-4, 0.042, 12e-4, 0, F * 96e-4, 0.496, e, d));
+    for (let F = 0; F < 3; F++) a.push(Fi(16e-4, 0.0236, 0, 0, 0.4675 + F * 35e-4, n, 6));
+    r.push(Cn([[0, -0.292], [0.0142, -0.292], [0.0148, -0.2905], [0.0148, -0.1]], 20, i, p)), r.push(Cn([[0.0148, -0.122], [0.0185, -0.122], [0.0195, -0.1205], [0.0195, -0.1115], [0.0185, -0.11], [0.0148, -0.11]], 12, i, p * 1.5));
+    {
+      let F = [[-0.019, -0.024], [0.019, -0.024], [0.021, -0.018], [0.021, 0.018], [0.016, 0.024], [-0.016, 0.024], [-0.021, 0.018], [-0.021, 6e-3], [-0.036, 4e-3], [-0.04, -2e-3], [-0.04, -0.014], [-0.034, -0.02], [-0.021, -0.02]], X = [[-0.025, -0.014], [-0.025, -2e-3], [-0.033, -5e-4], [-0.036, -4e-3], [-0.036, -0.012], [-0.032, -0.016]];
+      a.push(qo(F, -0.1095, -0.1045, 8e-4, [1.6, 1.6, 1.65], d, [X]));
+    }
+    l.push(xr([[-0.146, 0.024], [-0.3, 0.024], [-0.331, 0.014], [-0.334, -0.086], [-0.318, -0.101], [-0.29, -0.096], [-0.232, -0.04], [-0.146, -0.024]], -0.019, 0.019, 4e-3, s, v, [[[-0.262, -0.036], [-0.306, -0.036], [-0.306, -0.074], [-0.292, -0.074]]])), l.push(Rt(0.033, 0.016, 0.118, 6e-3, 0, 0.031, -0.232, s, v));
+    for (let F of [-0.196, -0.268]) a.push(Fi(32e-4, 0.035, 0, 0.03, F, t, 8));
+    l.push(Rt(0.012, 0.012, 0.04, 3e-3, 0, -0.033, -0.19, s, v, [0.2, 0, 0])), f.push(Rt(0.037, 0.12, 0.011, 4e-3, 0, -0.04, -0.3395, o, 0));
+    for (let F = 0; F < 9; F++) f.push(Rt(0.031, 4e-3, 3e-3, 1e-3, 0, 4e-3 - F * 0.011, -0.3455, o, 0));
+    for (let F of [-1, 1]) a.push(Fi(65e-4, 3e-3, F * 0.0195, -0.06, -0.318, t, 12));
+    let w = mi.sightY, S = mi.window, z = [0.012, 0.012, 0.013];
+    r.push(Rt(0.03, 92e-4, 0.04, 16e-4, 0, 0.048, 0.021, i, p)), r.push(Rt(45e-4, 85e-4, 0.034, 1e-3, -0.0162, 0.0452, 0.021, i, p));
+    for (let F of [9e-3, 0.033]) a.push(Fi(4e-3, 42e-4, -0.02, 0.0452, F, t, 6)), a.push(Fi(3e-3, 22e-4, 0.016, 0.0452, F, t, 10));
+    let H = [[-0.0192, 0.0525], [0.0192, 0.0525], [0.0192, 0.0788], [0.0138, 0.0842], [-0.0138, 0.0842], [-0.0192, 0.0788]];
+    r.push(qo(H, 8e-3, 0.034, 1e-3, i, p, [S])), f.push(qo(S.map((F) => [F[0] * 1.004, (F[1] - w) * 1.004 + w]), 78e-4, 0.0342, 0, z, 0, [S.map((F) => [F[0] * 0.982, (F[1] - w) * 0.982 + w])]));
+    let O = [[-0.0204, 0.06], [-0.0204, 0.0792], [-0.0143, 0.0854], [0.0143, 0.0854], [0.0204, 0.0792], [0.0204, 0.06], [0.0193, 0.06], [0.0193, 0.0788], [0.0138, 0.0843], [-0.0138, 0.0843], [-0.0193, 0.0788], [-0.0193, 0.06]];
+    r.push(qo(O, 0.029, 0.038, 3e-4, i, p)), a.push(Cn([[0, -6e-3], [52e-4, -6e-3], [58e-4, -54e-4], [58e-4, 36e-4], [52e-4, 42e-4], [0, 42e-4]], 14, e, d, 0, 0).rotateY(Math.PI / 2).translate(0.0222, 0.0625, -0.021));
+    for (let F of [0.0165, 0.0245]) f.push(Rt(22e-4, 55e-4, 55e-4, 9e-4, -0.0196, 0.064, F, o, 0));
+    for (let F of [0.012, 0.03]) for (let X of [-1, 1]) a.push(Fi(16e-4, 12e-4, X * 0.0195, 0.0555, F, t, 8));
+    f.push(Rt(9e-3, 26e-4, 6e-3, 6e-4, 0, 0.058, 0.0115, z));
+    for (let [F, X] of [[0.0128, 0.0548], [-0.0128, 0.0548]]) a.push(Cn([[0, -6e-4], [19e-4, -6e-4], [22e-4, -2e-4], [22e-4, 7e-4], [0, 7e-4]], 10, t, 0, F, X).translate(0, 0, -8e-3 + 1e-4).rotateY(0));
+    a.push(Cn([[0, -1e-3], [26e-4, -1e-3], [3e-3, -5e-4], [3e-3, 12e-4], [0, 12e-4]], 12, t, 0, 0, 0).rotateX(Math.PI / 2).translate(9e-3, 0.0842, -0.014)), f.push(Rt(12e-4, 2e-4, 44e-4, 5e-5, 9e-3, 0.0855, 0.014, z)), f.push(qo(S, 0.0304, 0.0318, 0, z, 0, [S.map((F) => [F[0] * 0.955, (F[1] - w) * 0.955 + w])]));
+    for (let [F, X] of [[-0.03, 1], [0.372, -1]]) a.push(Rt(0.021, 75e-4, 0.03, 15e-4, 0, 0.0472, F, e, d)), a.push(Rt(0.0125, 4e-3, 0.036, 1e-3, 0, 0.0527, F + X * 4e-3, e, d)), a.push(Fi(28e-4, 0.024, 0, 0.0505, F - X * 0.013, e, 8)), a.push(Rt(4e-3, 6e-3, 6e-3, 1e-3, X * 0.0125, 0.0475, F, e, d)), a.push(Fi(42e-4, 45e-4, -0.0125, 0.0475, F + 6e-3, t, 8));
+    a.push(Cn([[16e-4, -12e-4], [34e-4, -12e-4], [38e-4, -8e-4], [38e-4, 8e-4], [34e-4, 12e-4], [16e-4, 12e-4], [16e-4, -12e-4]], 12, e, d, 0, 0).rotateX(Math.PI / 2).translate(0, 0.0553, 0.016)), a.push(Fi(48e-4, 5e-3, 0.015, 0.049, -0.036, e, 12, d));
+    for (let F = 0; F < 6; F++) a.push(Rt(44e-4, 1e-3, 1e-3, 3e-4, 0.015, 0.049 + Math.sin(F * 1.047) * 46e-4, -0.036 + Math.cos(F * 1.047) * 46e-4, e, d));
+    r.push(Rt(0.016, 5e-3, 0.02, 12e-4, 0, 0.0355, -0.098, i, p)), a.push(Rt(0.01, 3e-3, 8e-3, 8e-4, 0, 0.0392, -0.0985, e, d));
+    for (let F = 0; F < 4; F++) a.push(Rt(92e-4, 8e-4, 1e-3, 3e-4, 0, 0.0409, -0.0958 - F * 18e-4, e, d));
+    let q = -0.0267, U = 0.0267;
+    a.push(Cn([[0, 0.308], [95e-4, 0.308], [0.0108, 0.3095], [0.0108, 0.322], [0.0118, 0.323], [0.0118, 0.378], [0.0128, 0.38], [0.0142, 0.382], [0.0142, 0.404], [0.0136, 0.406], [0.0142, 0.408], [0.0142, 0.412], [0.0128, 0.4135], [0.0118, 0.4135], [0.0112, 0.409]], 18, e, d, q, U)), a.push(Cn([[0.0112, 0.409], [0, 0.409]], 18, [0.35, 0.4, 0.45], 0, q, U));
+    for (let F = 0; F < 5; F++) a.push(Cn([[0.0118, 0.33 + F * 8e-3], [0.0124, 0.3305 + F * 8e-3], [0.0124, 0.3335 + F * 8e-3], [0.0118, 0.334 + F * 8e-3]], 18, e, d, q, U));
+    {
+      let F = Rt(0.02, 8e-3, 0.04, 12e-4, 0, 0.028, 0.352, e, d);
+      F.rotateZ(Math.PI / 4), a.push(F);
+    }
+    {
+      let F = Fi(4e-3, 6e-3, 0.0135, 0.028, 0.352, t, 8);
+      F.rotateZ(Math.PI / 4), a.push(F);
+    }
+    f.push(Rt(0.0185, 65e-4, 0.07, 25e-4, 0, 0.0468, 0.214, o, 0));
+    for (let F = 0; F < 6; F++) f.push(Rt(0.014, 12e-4, 4e-3, 5e-4, 0, 0.0503, 0.192 + F * 9e-3, o, 0));
+    let T = Fn([[q, U, -0.308], [q - 1e-3, U + 2e-3, -0.296], [-0.0265, 0.0235, -0.284], [-0.0255, 0.0215, -0.272], [-0.0235, 0.027, -0.262], [-0.016, 0.04, -0.256], [-7e-3, 0.0465, -0.252], [-2e-3, 0.047, -0.247]], 18e-4, 6);
+    sm(T, o, 0), f.push(T);
+    for (let F of [[-0.0262, 0.0228, 0.28], [-0.0242, 0.0255, 0.265]]) {
+      let X = Rt(65e-4, 26e-4, 35e-4, 8e-4, 0, 0, 0, [0.03, 0.03, 0.03], 0);
+      X.rotateZ(Math.PI / 4), X.translate(F[0], F[1], -F[2]), f.push(X);
+    }
+    c.push(Cn([[0, -0.058], [0.0118, -0.058], [0.0124, -0.057], [0.0124, -0.01], [0.0116, -8e-3], [0.0116, -2e-3], [0.0124, 0], [0.0124, 0.046], [0.0105, 0.048], [0.0105, 0.056], [62e-4, 0.056], [62e-4, 0.06], [0, 0.06]], 16, [7, 7, 7.2], 0, 0, 1e-3));
+    for (let F = 0; F < 5; F++) c.push(Rt(15e-4, 8e-3, 3e-3, 5e-4, 0.0122, 1e-3, 0.01 + F * 7e-3, [1.2, 1.2, 1.2], 0));
+    c.push(Rt(0.012, 55e-4, 0.014, 15e-4, -0.0165, 7e-3, 0.078, e, d));
+    {
+      let F = Cn([[0, -9e-3], [45e-4, -9e-3], [56e-4, -78e-4], [56e-4, -3e-3], [48e-4, -2e-3], [48e-4, 2e-3], [56e-4, 3e-3], [56e-4, 78e-4], [45e-4, 9e-3], [0, 9e-3]], 12, e, d);
+      F.rotateY(Math.PI / 2), F.translate(-0.031, 7e-3, -0.078), c.push(F);
+    }
+    let D = (F) => 1.5 * Math.pow(Math.max(0, F - 0.07), 2), C = (F) => 3 * Math.max(0, F - 0.07), G = [1, 1, 1], j = [], N = 0.212, Q = 12;
+    for (let F = 0; F <= Q; F++) {
+      let X = -4e-3 + (N + 4e-3) * F / Q;
+      j.push([D(X) + 0.0298, -X]);
+    }
+    for (let F = Q; F >= 0; F--) {
+      let X = -4e-3 + (N + 4e-3) * F / Q;
+      j.push([D(X) - 0.0298, -X]);
+    }
+    u.push(xr(j, -0.0113, 0.0113, 2e-3, G, 0.25));
+    for (let F = 0; F < 8; F++) {
+      let X = 0.082 + F * 0.0155;
+      u.push(Rt(0.0246, 58e-4, 0.05, 16e-4, 0, -X, D(X), G, 0.3, [Math.atan(C(X)), 0, 0]));
+    }
+    for (let F = 0; F < 10; F++) {
+      let X = 0.078 + F * 0.013;
+      u.push(Rt(0.012, 0.011, 4e-3, 1e-3, 0, -X, D(X) + 0.0302, G, 0.3, [Math.atan(C(X)), 0, 0]));
+    }
+    u.push(Rt(0.027, 9e-3, 0.068, 3e-3, 0, -N - 3e-3, D(N) + 1e-3, G, 0.3, [Math.atan(C(N)), 0, 0])), u.push(Rt(0.01, 4e-3, 0.012, 1e-3, 0, -N - 8e-3, D(N) - 0.01, [0.6, 0.6, 0.6], 0, [Math.atan(C(N)), 0, 0])), u.push(Rt(3e-3, 6e-3, 0.04, 1e-3, -85e-4, 45e-4, 4e-3, G, 0.3)), u.push(Rt(3e-3, 6e-3, 0.04, 1e-3, 85e-4, 45e-4, 4e-3, G, 0.3));
+    let K = [1.25, 0.72, 0.5];
+    h.push(Cn([[0, -0.02], [4e-3, -0.02], [47e-4, -0.019], [47e-4, 0.01], [34e-4, 0.014], [34e-4, 0.018]], 12, [1, 1, 1], 0, 2e-3, 62e-4)), h.push(Cn([[3e-3, 0.018], [29e-4, 0.024], [22e-4, 0.03], [1e-3, 0.0345], [0, 0.0352]], 12, K, 0, 2e-3, 62e-4)), h.push(Cn([[0, -0.02], [4e-3, -0.02], [47e-4, -0.019], [47e-4, 0.01]], 10, [0.8, 0.8, 0.8], 0, -3e-3, 5e-4));
+    let ie = { ano: Ii(r), gun: Ii(a), poly: Ii(l), plain: Ii(f), bolt: Ii(c), mag: Ii(u), round: Ii(h) };
+    for (let F of ["ano", "gun", "poly", "plain", "bolt"]) {
+      let X = ie[F].attributes.position;
+      for (let ne = 0; ne < X.count; ne++) X.getZ(ne) > -0.1002 && X.getY(ne) < 0.0341 && X.setX(ne, X.getX(ne) * mi.squeeze);
+    }
+    for (let F in ie) ie[F].computeBoundingSphere();
+    return ie;
+  }
+  var Kc = (i) => (i.index ? i.index.count : i.attributes.position.count) / 3;
+  var ti = W;
+  var vl = Lt;
+  var rm = Ye;
+  var Bv = [31, 21.5, 12.5];
+  var Fv = [5.6, 5.3, 5];
+  var Lv = [3.2, 3.1, 3];
+  var am = [12.5, 10, 7.6];
+  var lm = [16, 11, 6.6];
+  var dC = [3, 2.6, 2.2];
+  var kf = [36, 27, 16];
+  var gl = [20, 14, 8.4];
+  var Df = [4.8, 4.5, 4.2];
+  var pC = [30, 9.5, 2.2];
+  var E_ = [5, 6.9, 9];
+  var mC = [30, 9.5, 2.2];
+  var gC = [26, 26, 25];
+  var um = (i) => i < 0 ? 0 : i > 1 ? 1 : i;
+  var xl = (i, e, t) => (t = um((t - i) / (e - i)), t * t * (3 - 2 * t));
+  var Ff = (i, e) => Math.sign(i) * Math.pow(Math.abs(i), e);
+  var vC = (i) => {
+    let e = Math.sin(i * 127.1 + 311.7) * 43758.5453;
+    return e - Math.floor(e);
+  };
+  var Xo = new ti();
+  var S_ = new ti(0, 0, -1);
+  var yl = class {
+    constructor(e) {
+      this.N = e, this.P = [], this.C = [], this.weld = [];
+    }
+    v(e, t, n = 1) {
+      this.P.push(e.x, e.y, e.z), this.C.push(t[0] * n, t[1] * n, t[2] * n);
+    }
+    rings() {
+      return this.P.length / 3 / this.N;
+    }
+    collapse() {
+      this.weld.push(this.rings() - 1);
+    }
+    geo(e = false) {
+      let t = this.N, n = this.rings(), s = [];
+      for (let a = 0; a < n - 1; a++) for (let l = 0; l < t; l++) {
+        let c = a * t + l, u = a * t + (l + 1) % t, h = c + t, f = u + t;
+        e ? s.push(c, u, h, u, f, h) : s.push(c, h, u, u, h, f);
+      }
+      let o = new nt();
+      o.setAttribute("position", new He(this.P, 3)), o.setAttribute("color", new He(this.C, 3)), o.setAttribute("uv", new He(new Float32Array(this.P.length / 3 * 2), 2)), o.setIndex(s), o.computeVertexNormals();
+      let r = o.attributes.normal;
+      for (let a of this.weld) {
+        let l = 0, c = 0, u = 0;
+        for (let f = 0; f < t; f++) l += r.getX(a * t + f), c += r.getY(a * t + f), u += r.getZ(a * t + f);
+        let h = Math.hypot(l, c, u) || 1;
+        for (let f = 0; f < t; f++) r.setXYZ(a * t + f, l / h, c / h, u / h);
+      }
+      return o;
+    }
+  };
+  function I_(i, e, t) {
+    let n = [], s = [], o = [], r = i.length, a = e.length;
+    for (let c = 0; c < a; c++) for (let u = 0; u < r; u++) {
+      let h = t(i[u], e[c], Xo);
+      n.push(Xo.x, Xo.y, Xo.z), s.push(h[0], h[1], h[2]);
+    }
+    for (let c = 0; c < a - 1; c++) for (let u = 0; u < r - 1; u++) {
+      let h = c * r + u, f = h + 1, p = h + r, d = p + 1;
+      o.push(h, f, p, f, d, p);
+    }
+    let l = new nt();
+    return l.setAttribute("position", new He(n, 3)), l.setAttribute("color", new He(s, 3)), l.setAttribute("uv", new He(new Float32Array(n.length / 3 * 2), 2)), l.setIndex(o), l.computeVertexNormals(), l;
+  }
+  var Uv = [-1, -0.9, -0.5, 0, 0.5, 0.9, 1];
+  var cm = (i) => Math.abs(i) > 0.95 ? -1 : Math.abs(i) > 0.8 ? 0.82 : 1;
+  function Lf(i, e, t, n, s, o, r, a = null, l = false, c = Uv, u = Uv) {
+    return I_(c, u, (h, f, p) => {
+      let d = i + h * t, v = e + (l ? f : -f) * n, g = Math.min(cm(h), cm(f)), x = r(d, v) + (g < 0 ? -22e-4 : s * g);
+      p.set(d, l ? -x : x, v), a && a(p);
+      let y = typeof o == "function" ? o(h, f) : o, b = g < 0 ? 0.5 : g < 1 ? 0.8 : 1;
+      return [y[0] * b, y[1] * b, y[2] * b];
+    });
+  }
+  var om = [{ base: [-0.031, 0, -0.094], len: [0.044, 0.026, 0.022], rad: [96e-4, 9e-3, 83e-4, 76e-4] }, { base: [-0.0105, 1e-3, -0.099], len: [0.049, 0.03, 0.023], rad: [97e-4, 91e-4, 84e-4, 77e-4] }, { base: [0.0105, 0, -0.095], len: [0.045, 0.028, 0.022], rad: [94e-4, 88e-4, 81e-4, 74e-4] }, { base: [0.03, -2e-3, -0.086], len: [0.035, 0.021, 0.02], rad: [84e-4, 78e-4, 72e-4, 66e-4] }];
+  var Nv = [12, 34, 44, 68, 90, 112, 136, 146, 168, 192, 220, 245, 270, 295, 320, 348].map((i) => i * Math.PI / 180);
+  var T_ = Nv.length;
+  var A_ = 12e-4;
+  var R_ = [0.14, 0.22, 0.27, 0.73, 0.78, 0.88];
+  var xC = [0.1, 0.17, 0.1];
+  function z_(i) {
+    let e = new yl(T_), { base: t, qs: n, len: s, rad: o } = i, r = i.pads || [1, 1, 0], a = i.patchJ ?? 1, l = i.bump || xC, c = i.tipW || 1, u = i.tipH || 1, h = [], f = [], p = t.clone();
+    for (let M = 0; M < 3; M++) h.push(p.clone()), f.push(S_.clone().applyQuaternion(n[M + 1])), p.addScaledVector(f[M], s[M]);
+    let d = S_.clone().applyQuaternion(n[0]), v = (M) => M ? f[M - 1] : d, g = [0, 1, 2].map((M) => new ti().addVectors(v(M), f[M]).normalize()), x = (M, E) => (M.x - h[E].x) * g[E].x + (M.y - h[E].y) * g[E].y + (M.z - h[E].z) * g[E].z, y = (M, E) => {
+      let w = x(M, E);
+      w > 0 && M.addScaledVector(v(E), -w / v(E).dot(g[E]));
+    }, b = (M, E) => {
+      let w = x(M, E);
+      w < 0 && M.addScaledVector(f[E], -w / f[E].dot(g[E]));
+    }, m = new ti(), A = new vl(), _ = (M, E, w, S) => {
+      let z = S.kD || 1, H = S.kP || 1, O = S.ao || 1;
+      for (let q = 0; q < T_; q++) {
+        let U = Math.cos(Nv[q]), T = Math.sin(Nv[q]), D = q >= 1 && q <= 7, C = q >= 2 && q <= 6, G = w * U, j = T > 0 ? w * 0.96 * T * (C ? z : 1 + (z - 1) * 0.4) : w * 0.98 * T * H;
+        S.pad && C && (G += U * A_, j += T * A_), G *= S.wx || 1, j *= S.wy || 1, m.set(G, j, 0).applyQuaternion(M).add(E), S.a >= 0 && y(m, S.a), S.b >= 0 && b(m, S.b);
+        let N = D ? Bv : q >= 10 && q <= 14 ? am : lm, Q = O;
+        S.pad && C ? N = Fv : S.patch && C && (N = lm, Q *= 0.9), (S.pad && D && !C || S.edge && D) && (N = dC), S.saddle && q >= 8 && (N = am, Q *= 0.9), S.stitch && D && (N = kf, Q *= 0.8), (q === 0 || q === 8 || q === 9 || q === 15) && (Q *= 0.72), q >= 9 && (Q *= S.aoP || 1), e.v(m, N, Q);
+      }
+    };
+    _(n[0], Xo.copy(h[0]).addScaledVector(d, -(i.rootBack || 0.012) - 2e-3), 1e-5, { a: 0, b: -1, ao: i.rootAo || 0.5 }), e.collapse(), _(n[0], Xo.copy(h[0]).addScaledVector(d, -(i.rootBack || 0.012)), o[0] * (i.rootK || 1), { a: 0, b: -1, ao: i.rootAo || 0.5, saddle: i.saddle });
+    for (let M = 0; M < 3; M++) {
+      for (let E = 0; E < 4; E++) {
+        let w = E / 3;
+        A.slerpQuaternions(n[M], n[M + 1], w), _(A, Xo.copy(h[M]).addScaledVector(E < 2 ? v(M) : f[M], (E - 1.5) * 4e-4), o[M], { a: w < 0.5 ? M : -1, b: w < 0.5 ? -1 : M, kD: 1 + l[M] * (E === 0 || E === 3 ? 0.55 : 1), patch: M === a, saddle: i.saddle && M < 2, wx: M === 2 ? 1 + (c - 1) * 0.5 : 1, wy: M === 2 ? 1 + (u - 1) * 0.5 : 1, ao: M === 0 && !i.rootAo ? 0.62 + 0.1 * E : 1, aoP: E === 1 || E === 2 ? 0.55 : 0.8 });
+      }
+      if (M < 2) for (let E = 0; E < R_.length; E++) {
+        let w = R_[E], S = (o[M] + (o[M + 1] - o[M]) * w) * (1 - 0.06 * Math.sin(Math.PI * w));
+        _(n[M + 1], Xo.copy(h[M]).addScaledVector(f[M], s[M] * w), S, { a: M + 1, b: M, pad: r[M] && (E === 2 || E === 3), edge: r[M] && (E === 1 || E === 4), saddle: i.saddle && M === 0, ao: M === 0 && !i.rootAo ? 0.86 + 0.14 * xl(0, 0.5, w) : 1 });
+      }
+      else {
+        let E = o[3], w = s[2] - E;
+        _(n[3], Xo.copy(h[2]).addScaledVector(f[2], s[2] * 0.2), o[2] * 0.97, { a: -1, b: 2, stitch: 1, wx: c, wy: u }), _(n[3], Xo.copy(h[2]).addScaledVector(f[2], s[2] * 0.42), (o[2] + E) * 0.5, { a: -1, b: 2, kP: 1.08, wx: c, wy: u });
+        for (let S of [0, 0.6, 1.05, 1.36]) _(n[3], Xo.copy(h[2]).addScaledVector(f[2], w + E * 1.08 * Math.sin(S)), E * Math.cos(S), { a: -1, b: -1, kP: 1.06, wx: c, wy: u });
+        _(n[3], Xo.copy(h[2]).addScaledVector(f[2], w + E * 1.08), 1e-5, { a: -1, b: -1 }), e.collapse();
+      }
+    }
+    return e.geo();
+  }
+  var yC = (i) => new vl().setFromAxisAngle(new ti(0, 1, 0), i);
+  var bC = (i) => new vl().setFromAxisAngle(new ti(1, 0, 0), i);
+  function C_(i, e) {
+    let t = [yC(e[3] || 0)];
+    for (let n = 0; n < 3; n++) t.push(t[n].clone().multiply(bC(-e[n])));
+    return z_({ base: new ti(i.base[0], i.base[1], i.base[2]), qs: t, len: i.len, rad: i.rad });
+  }
+  function _C(i, e) {
+    let t = i.clone().negate(), n = new ti().crossVectors(e, t);
+    n.lengthSq() < 1e-6 && n.set(1, 0, 0), n.normalize();
+    let s = new ti().crossVectors(t, n);
+    return new vl().setFromRotationMatrix(new rm().makeBasis(n, s, t));
+  }
+  function MC(i) {
+    let e = i.map((o) => new ti(o[0], o[1], o[2]).normalize()), t = new ti(-0.72, 0.69, 0), n = [], s = e[2].clone().sub(e[0]);
+    s.length() > 0.12 && t.multiplyScalar(0.25).addScaledVector(s.normalize(), -1);
+    for (let o = 0; o < 3; o++) n.push(_C(e[o], t));
+    return n.unshift(n[0].clone()), z_({ base: new ti(-0.028, -7e-3, -0.014), qs: n, len: [0.044, 0.031, 0.026], rad: [0.0165, 0.0118, 0.011, 0.01], pads: [0, 1, 0], patchJ: 2, bump: [0, 0.2, 0.2], tipW: 1.12, tipH: 0.86, saddle: 1, rootBack: 0.01, rootK: 0.72, rootAo: 0.9 });
+  }
+  var Qc = 6e-3;
+  var D_ = (i) => -0.0975 + 0.0125 * Math.pow((i + 8e-3) / 0.04, 2);
+  var Ov = (i) => D_(i) + 6e-3;
+  var Hv = (i) => 0.029 + 0.014 * xl(0.05, 0.85, i);
+  var L_ = (i) => 0.0185 - 65e-4 * xl(0.1, 1, i);
+  var k_ = (i) => 0.0185 + 3e-3 * Math.sin(Math.PI * um(i * 1.6)) - 55e-4 * xl(0.3, 1, i);
+  function kv(i, e) {
+    let t = um((Qc - e) / (Qc - Ov(i))), n = Math.min(0.999, Math.abs(i / Hv(t)));
+    return L_(t) * Math.pow(1 - Math.pow(n, 2.5), 0.4);
+  }
+  function wC(i, e) {
+    let t = um((Qc - e) / (Qc - Ov(i))), n = Hv(t), s = Math.min(0.999, Math.abs(i / n));
+    return k_(t) * Math.pow(1 - Math.pow(s, 2.5), 0.4) * (1 + 0.14 * Math.max(0, i / n) * Math.sin(Math.PI * t));
+  }
+  function EC() {
+    let e = new yl(24), t = new ti(), n = [[0, 0, 1, 1], [0.1, 0, 1, 1], [0.22, 0, 1, 1], [0.36, 0, 1, 1], [0.5, 0, 1, 1], [0.64, 0, 1, 1], [0.77, 0, 1, 1], [0.89, 0, 1, 1], [1, 0, 1, 1], [1, -5e-3, 0.8, 1], [1, -9e-3, 0.45, 0.985], [1, -0.0105, 0.04, 0.97]];
+    for (let [s, o, r, a] of n) {
+      let l = Hv(s) * a, c = L_(s) * r, u = k_(s) * r;
+      for (let h = 0; h < 24; h++) {
+        let f = (h + 0.5) / 24 * Math.PI * 2, p = Math.cos(f), d = Math.sin(f), v = l * Ff(p, 0.8), g = d >= 0 ? c * Ff(d, 0.8) : u * Ff(d, 0.8) * (1 + 0.14 * Math.max(0, v / l) * Math.sin(Math.PI * s));
+        t.set(v, g, Qc + (Ov(v) - Qc) * s + o);
+        let x = d > 0.3 ? Bv : d < -0.3 ? am : lm, y = 1;
+        s === 0.1 && d > 0.3 && (x = kf, y = 0.75), o < 0 && (x = lm, y = 0.7 + o * 30), d < -0.3 && (y *= 0.82 + 0.18 * Math.abs(p)), e.v(t, x, y);
+      }
+    }
+    return e.geo();
+  }
+  function SC(i) {
+    let t = new yl(12), n = new ti(), s = new ti(), o = new ti(), r = new ti(), a = new ti(), l = new ti(i.x, i.y, i.z - 1).normalize(), c = [-0.12, 0, 0.2, 0.4, 0.6, 0.78, 0.9];
+    for (let d = 0; d < c.length; d++) {
+      let v = c[d], g = d === 0 || d === c.length - 1;
+      s.set(-0.028, -7e-3, -0.014).addScaledVector(i, 0.044 * v), o.set(-0.03, -3e-3, -0.022 - 0.06 * v), r.subVectors(s, o);
+      let x = r.length() * 0.5 + 5e-3;
+      r.normalize(), a.crossVectors(r, l).normalize();
+      let y = g ? 1e-5 : 85e-4 * (1 - 0.55 * v), b = g ? 1e-5 : x * (1 - 0.3 * v * v);
+      for (let m = 0; m < 12; m++) {
+        let A = (m + 0.5) / 12 * Math.PI * 2, _ = Math.cos(A), M = Math.sin(A);
+        n.copy(s).add(o).multiplyScalar(0.5).addScaledVector(r, _ * b).addScaledVector(a, M * y);
+        let E = a.y * M < 0;
+        t.v(n, E ? am : Bv, E ? 0.85 : 0.92);
+      }
+      g && t.collapse();
+    }
+    let u = t.geo(), h = u.attributes.position, f = u.index.array, p = 0;
+    for (let d = 0; d < f.length; d += 3) s.fromBufferAttribute(h, f[d]), o.fromBufferAttribute(h, f[d + 1]), n.fromBufferAttribute(h, f[d + 2]), p += s.dot(o.cross(n));
+    if (p < 0) {
+      for (let d = 0; d < f.length; d += 3) {
+        let v = f[d + 1];
+        f[d + 1] = f[d + 2], f[d + 2] = v;
+      }
+      u.computeVertexNormals();
+    }
+    return u;
+  }
+  function P_(i) {
+    if (i.scale(-1, 1, 1), !i.index) {
+      let t = i.attributes.position.count, n = new Uint32Array(t);
+      for (let s = 0; s < t; s++) n[s] = s;
+      i.setIndex(new et(n, 1));
+    }
+    let e = i.index.array;
+    for (let t = 0; t < e.length; t += 3) {
+      let n = e[t + 1];
+      e[t + 1] = e[t + 2], e[t + 2] = n;
+    }
+    return i;
+  }
+  function Vv(i) {
+    let e = [], t = i.debugParts || null, n = (d, v) => (e.push(v), t && t.push([d, v]), v);
+    n("palm", EC());
+    {
+      let d = [];
+      for (let v = 0; v <= 30; v++) d.push(-1 + v / 15);
+      n("guard", I_(d, [-1, -0.9, -0.5, 0, 0.5, 0.9, 1], (v, g, x) => {
+        let y = -5e-4 + v * 0.0405, b = D_(y) + 45e-4 - g * 0.011, m = Math.min(cm(v), cm(g)), A = 0;
+        for (let M = 0; M < 4; M++) {
+          let E = (y - om[M].base[0]) / 58e-4;
+          A += (M === 3 ? 0.8 : 1) * Math.exp(-E * E);
+        }
+        A = Math.min(1, A) * (1 - 0.55 * g * g), x.set(y, kv(y, b) + (m < 0 ? g > 0.95 ? -8e-3 : -3e-3 : (16e-4 + 6e-3 * A) * m), b);
+        let _ = m < 0 ? 0.6 : 0.85 + 1.3 * A;
+        return [Lv[0] * _, Lv[1] * _, Lv[2] * _];
+      }));
+    }
+    for (let d = 0; d < 3; d++) n("bar", Lf(1e-3, -0.034 - d * 0.015, 0.023 + d * 25e-4, 52e-4, 19e-4, Fv, kv));
+    n("seam", Lf(0, -0.0225, 0.027, 13e-4, 9e-4, kf.map((d) => d * 0.8), kv, null, false, Uv, [-1, 0, 1].map((d) => d * 0.9))), n("heelPad", Lf(0.013, -0.03, 0.0135, 0.017, 17e-4, Fv, wC, null, true));
+    let s = [];
+    for (let d = 0; d < 4; d++) {
+      if (d === 0 && i.indexPoses) {
+        for (let v of i.indexPoses) s.push(C_(om[0], v));
+        continue;
+      }
+      n("finger" + d, C_(om[d], i.fingers[d]));
+    }
+    n("thumb", MC(i.thumb)), n("web", SC(new ti(i.thumb[0][0], i.thumb[0][1], i.thumb[0][2]).normalize()));
+    let o = new ti(i.forearm[0], i.forearm[1], i.forearm[2]).normalize(), r = i.sleeve || 0.36, a = 0.022, l = new vl().setFromUnitVectors(new ti(0, 0, 1), o), c = new vl(), u = new vl(), h = (d) => (u.slerpQuaternions(c, l, xl(2e-3, 0.042, d.z)), d.z -= a, d.applyQuaternion(u), d.z += a, d);
+    {
+      let v = new yl(24), g = new ti(), x = [[-85e-4, -15e-4, Df, 0.6], [-9e-3, 22e-4, Df, 1.3], [-6e-3, 26e-4, Df, 1.3], [-52e-4, 2e-3, gl, 0.75], [4e-3, 14e-4, gl, 1], [0.011, 16e-4, gl, 0.7], [0.0122, 3e-3, Df, 1.2], [0.0305, 32e-4, Df, 1.2], [0.0317, 18e-4, gl, 0.7], [0.04, 2e-3, gl, 1], [0.054, 24e-4, gl, 1], [0.058, 26e-4, kf, 0.7], [0.058, -4e-3, gl, 0.4]];
+      for (let [y, b, m, A] of x) for (let _ = 0; _ < 24; _++) {
+        let M = (_ + 0.5) / 24 * Math.PI * 2, E = Math.sin(M);
+        v.v(h(g.set((0.0296 + b) * Ff(Math.cos(M), 0.8), (E >= 0 ? 0.0185 + b : 0.0204 + b) * Ff(E, 0.8), y)), m, A);
+      }
+      n("cuff", v.geo(true));
+    }
+    n("strapTab", Lf(9e-3, 0.0215, 0.0135, 76e-4, 17e-4, (d) => d > 0.55 ? kf.map((v) => v * 0.75) : [9, 9, 9.6], (d) => 0.0217 * Math.pow(1 - Math.pow(Math.min(0.999, Math.abs(d / 0.0328)), 2.5), 0.4), h)), n("pullTab", Lf(3e-3, 4e-3, 65e-4, 0.0115, 22e-4, pC, () => 0.022, h, true));
+    {
+      let d = [];
+      for (let z = 0; z < 24; z++) d.push(z * 15), (z === 4 || z === 16) && d.push(z * 15 + 11.5), (z === 5 || z === 17) && d.push(z * 15 + 3.5);
+      d.sort((z, H) => z - H);
+      let v = d.length, g = d.indexOf(75), x = d.indexOf(255), y = new yl(v), b = new ti(), m = 0.04 + r, A = [[0.0415, 0], [0.04, 1], [0.044, 2], [0.049, 3], [0.055, 3], [0.061, 3], [0.0655, 4], [0.0685, 5]], _ = [0.1415, 0.143, 0.157, 0.1582, 0.1662, 0.1674, 0.181, 0.1825], M = _.slice(), E = Math.ceil((m - 0.074) / 52e-4);
+      for (let z = 0; z <= E; z++) {
+        let H = 0.074 + (m - 0.074) * z / E;
+        _.some((O) => Math.abs(O - H) < 16e-4) || M.push(H);
+      }
+      M.sort((z, H) => z - H);
+      for (let z of M) A.push([z, 6]);
+      let w = 0;
+      for (let [z, H] of A) for (let O = 0; O < v; O++) {
+        let q = d[O] * Math.PI / 180, U, T = 1, D = E_;
+        if (H === 0) U = 0.0292, T = 0.4;
+        else if (H === 1) U = 0.0372, T = 1.15;
+        else if (H === 2) U = 0.0377, T = 1.1;
+        else if (H === 3) {
+          let C = Math.cos(q * 12);
+          U = 0.0368 + 12e-4 * C, T = 0.62 + 0.26 * C;
+        } else if (H === 4) U = 0.0356, T = 0.55;
+        else if (H === 5) U = 0.038, T = 0.9;
+        else {
+          let C = (z - 0.0685) / (m - 0.0685), G = 48e-4 * Math.exp(-Math.pow((C - 0.13) / 0.11, 2)), j = 48e-4 * xl(0.62, 0.85, C), N = Math.pow(Math.abs(Math.sin(Math.PI * z / 0.027 + 1.7 * Math.sin(q + 0.5) + 0.8 * Math.sin(2 * q + 1.3))), 0.6) * 2 - 1.25, Q = Math.pow(Math.abs(Math.sin(Math.PI * z / 0.034 + 1.9 * Math.sin(q - 0.8) + 0.7 * Math.sin(2 * q))), 0.6) * 2 - 1.25, K = Math.sin(z * 40 + 2 * Math.sin(q * 2 + 1)) + 0.6 * Math.sin(3 * q + z * 25);
+          U = 0.0405 + 0.012 * Math.pow(C, 0.85) + 25e-4 * Math.exp(-Math.pow((z - 0.082) / 0.012, 2)) + G * N + j * Q + 16e-4 * K, T = 0.78 + 0.26 * xl(-1.1, 0.5, (G * N + j * Q) / (G + j + 8e-4)) + 0.04 * K;
+          let ie = vC(w);
+          z > 0.1575 && z < 0.167 ? (D = gC, T *= 0.85 + 0.25 * ie) : z > 0.1425 && z < 0.1815 && (D = mC, T *= 0.78 + 0.3 * ie);
+        }
+        H > 0 && (O === g || O === x ? (U += 19e-4, T *= 1.3) : (Math.abs(O - g) === 1 || Math.abs(O - x) === 1) && (T *= 0.52)), b.set(Math.cos(q) * U, Math.sin(q) * U * 0.84, z), y.v(b, D, T), w++;
+      }
+      for (let z = 0; z < v; z++) y.v(b.set(0, 0, m + 6e-3), E_, 0.3);
+      y.collapse();
+      let S = y.geo(true);
+      S.applyMatrix4(new rm().makeTranslation(0, 0, a).multiply(new rm().makeRotationFromQuaternion(l)).multiply(new rm().makeTranslation(0, 0, -a))), n("sleeve", S);
+    }
+    let p = { fabric: Ii(e), rubber: null, index: s.length ? s : null, knuckle: om[0].base.slice() };
+    return i.mirror && (P_(p.fabric), p.index && p.index.forEach(P_), p.knuckle[0] *= -1), p;
+  }
+  var hm = { model: [8, 8, 330, 84], maker: [8, 100, 560, 40], cal: [8, 146, 560, 40], prop: [8, 192, 700, 40], safe: [8, 240, 90, 34], semi: [110, 240, 90, 34], auto: [212, 240, 90, 34], rack: [8, 290, 300, 110], warn: [330, 290, 420, 110], optic: [580, 8, 300, 60], light: [580, 76, 300, 60], dots: [320, 240, 60, 34], r2: [8, 420, 56, 40], r4: [72, 420, 56, 40], r6: [136, 420, 56, 40], r8: [200, 420, 56, 40], r10: [264, 420, 56, 40], r12: [328, 420, 56, 40] };
+  var Uf = 1024;
+  var Nf = 512;
+  function TC() {
+    let i = document.createElement("canvas");
+    i.width = Uf, i.height = Nf;
+    let e = i.getContext("2d");
+    e.clearRect(0, 0, Uf, Nf), e.textBaseline = "middle";
+    let t = (u, h, f, p, d = "left") => {
+      let [v, g, x, y] = hm[u];
+      e.font = f, e.fillStyle = p, e.textAlign = d, e.fillText(h, d === "left" ? v + 2 : v + x / 2, g + y / 2 + 1, x - 4);
+    }, n = '"Barlow Condensed", "Arial Narrow", Arial, sans-serif', s = '"IBM Plex Mono", "Courier New", monospace', o = '"Big Shoulders Display", "Barlow Condensed", Impact, sans-serif', r = "rgba(196,198,194,0.92)";
+    t("model", "JMA-9", `700 78px ${o}`, r), t("maker", "JIMAO ARMS WORKS  \xB7  PORT OF JIMAO", `600 30px ${n}`, r), t("cal", "CAL 5.8\xD740   SN JM-004217", `500 27px ${s}`, r), t("prop", "PROPERTY OF JIMAO PORT AUTHORITY \u2014 BERTH 4 ARMOURY", `600 28px ${n}`, r), t("safe", "S", `700 30px ${n}`, r, "center"), t("semi", "1", `700 30px ${n}`, r, "center"), t("auto", "A", `700 30px ${n}`, "rgba(205,60,40,0.95)", "center"), t("rack", "B4-07", `800 104px ${o}`, "rgba(214,206,170,0.9)", "center");
+    for (let u of [2, 4, 6, 8, 10, 12]) t("r" + u, "T" + u, `600 30px ${s}`, "rgba(190,192,188,0.85)", "center");
+    t("optic", "HX-2 REFLEX", `700 44px ${n}`, r, "center"), t("light", "900 LM  IPX8", `600 40px ${n}`, r, "center");
+    {
+      let [u, h] = hm.warn;
+      e.fillStyle = r, e.textAlign = "left", e.font = `600 24px ${n}`, ["WARNING \u2014 CLEAR CHAMBER BEFORE", "STOWAGE. AUTHORISED BREACH", "PERSONNEL ONLY. PA-REG 44/7"].forEach((f, p) => e.fillText(f, u + 2, h + 20 + p * 34));
+    }
+    {
+      let [u, h, f, p] = hm.dots;
+      e.fillStyle = r, e.beginPath(), e.arc(u + 12, h + p / 2, 7, 0, 7), e.fill(), e.fillStyle = "rgba(205,60,40,0.95)", e.beginPath(), e.arc(u + 40, h + p / 2, 7, 0, 7), e.fill();
+    }
+    e.globalCompositeOperation = "destination-out";
+    let a = 7, l = () => (a = a * 16807 % 2147483647, a / 2147483647);
+    for (let u = 0; u < 2600; u++) {
+      e.fillStyle = `rgba(0,0,0,${0.25 + l() * 0.6})`;
+      let h = l() < 0.9 ? 1 + l() * 1.5 : 2 + l() * 5;
+      e.fillRect(l() * Uf, l() * Nf, h, h * (0.4 + l()));
+    }
+    let c = new xs(i);
+    return c.colorSpace = Vn, c.anisotropy = 8, c.generateMipmaps = true, c.minFilter = Ln, c;
+  }
+  function F_(i) {
+    let e = [], t = [], n = [], s = [];
+    for (let [l, c, u, h, f, p, d = 0] of i) {
+      let [v, g, x, y] = hm[l], b = f * x / y, m = v / Uf, A = (v + x) / Uf, _ = 1 - g / Nf, M = 1 - (g + y) / Nf, E = e.length / 3, w;
+      if (p === "L" ? w = [[c, u - f / 2, -(h + b / 2)], [c, u - f / 2, -(h - b / 2)], [c, u + f / 2, -(h - b / 2)], [c, u + f / 2, -(h + b / 2)]] : p === "R" ? w = [[c, u - f / 2, -(h - b / 2)], [c, u - f / 2, -(h + b / 2)], [c, u + f / 2, -(h + b / 2)], [c, u + f / 2, -(h - b / 2)]] : w = [[c - b / 2, u, -(h - f / 2)], [c + b / 2, u, -(h - f / 2)], [c + b / 2, u, -(h + f / 2)], [c - b / 2, u, -(h + f / 2)]], d) {
+        let z = Math.cos(d), H = Math.sin(d), O = u, q = -h;
+        for (let U of w) {
+          let T = U[1] - O, D = U[2] - q;
+          U[1] = O + T * z - D * H, U[2] = q + T * H + D * z;
+        }
+      }
+      for (let z of w) e.push(z[0], z[1], z[2]);
+      t.push(m, M, A, M, A, _, m, _);
+      let S = p === "L" ? [-1, 0, 0] : p === "R" ? [1, 0, 0] : [0, 1, 0];
+      for (let z = 0; z < 4; z++) n.push(S[0], S[1], S[2]);
+      s.push(E, E + 1, E + 2, E, E + 2, E + 3);
+    }
+    let o = new nt();
+    o.setAttribute("position", new He(e, 3)), o.setAttribute("uv", new He(t, 2)), o.setAttribute("normal", new He(n, 3)), o.setIndex(s);
+    let r = new Qt({ map: TC(), transparent: true, roughness: 0.62, metalness: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, side: Sn }), a = new Qe(o, r);
+    return a.renderOrder = 2, a;
+  }
+  function U_(i, e) {
+    let t = new ji();
+    i.forEach((r, a) => a ? t.lineTo(r[0], r[1]) : t.moveTo(r[0], r[1])), t.closePath();
+    let n = new H0(t);
+    n.translate(0, 0, -e);
+    {
+      let r = 1e9, a = -1e9, l = 1e9, c = -1e9;
+      for (let f of i) r = Math.min(r, f[0]), a = Math.max(a, f[0]), l = Math.min(l, f[1]), c = Math.max(c, f[1]);
+      let u = n.attributes.position, h = n.attributes.uv;
+      for (let f = 0; f < u.count; f++) h.setXY(f, (u.getX(f) - r) / (a - r), (u.getY(f) - l) / (c - l));
+    }
+    let s = new zn({ transparent: true, premultipliedAlpha: true, depthWrite: false, side: Sn, uniforms: { uBright: { value: 7 }, uSun: { value: Mn.dir.clone() }, uSunCol: { value: Mn.color.clone() }, uZen: { value: en.zenith.clone() }, uHor: { value: en.horizonAway.clone() }, uTilt: { value: 0.1 } }, vertexShader: `
+      varying vec3 vView, vFwd, vRight, vUp, vWPos, vWN; varying vec2 vUv;
+      uniform float uTilt;
+      void main(){
+        vUv = uv;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0); vView = mv.xyz;
+        vFwd = (modelViewMatrix * vec4(0.0, 0.0, -1.0, 0.0)).xyz; vRight = (modelViewMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz; vUp = (modelViewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
+        vWPos = (modelMatrix * vec4(position, 1.0)).xyz;
+        vWN = normalize(mat3(modelMatrix) * normalize(vec3(0.0, -uTilt, 1.0)));   // real sights tilt the glass a few degrees
+        gl_Position = projectionMatrix * mv;
+      }`, fragmentShader: `
+      varying vec3 vView, vFwd, vRight, vUp, vWPos, vWN; varying vec2 vUv;
+      uniform float uBright; uniform vec3 uSun, uSunCol, uZen, uHor;
+      void main(){
+        vec3 d = normalize(vView), fw = normalize(vFwd);
+        float k = max(dot(d, fw), 1e-3);
+        vec2 a = vec2(dot(d, normalize(vRight)), dot(d, normalize(vUp))) / k;      // tangent of the angle off the bore axis
+        float r = length(a), px = max(fwidth(r), 1e-5);
+        float dotR = max(0.0011, px * 0.9), ringW = max(0.00045, px * 0.6);
+        float dotI = 1.0 - smoothstep(dotR - px, dotR + px, r);
+        float ring = 1.0 - smoothstep(ringW - px * 0.5, ringW + px, abs(r - 0.0128));
+        float ang = atan(a.y, a.x);
+        float tick = (1.0 - smoothstep(0.0, px * 1.2 + 0.0004, min(abs(a.x), abs(a.y)))) * step(0.0128, r) * (1.0 - smoothstep(0.0165, 0.0175, r));
+        float ret = clamp(dotI + ring * 0.8 + tick * 0.8, 0.0, 1.0);
+        // faint halo so the bloom has something to hold on to
+        ret += 0.05 * exp(-r * r / 0.00002);
+        vec3 retCol = vec3(1.0, 0.11, 0.045) * ret * uBright;
+        // coated glass: sky/sun reflection through a ruby-teal dichroic coating, stronger at grazing angles
+        vec3 wv = normalize(vWPos - cameraPosition); vec3 n = normalize(vWN); if (dot(n, wv) > 0.0) n = -n;
+        vec3 rf = reflect(wv, n);
+        float fres = pow(1.0 - abs(dot(wv, n)), 3.0);
+        vec3 sky = mix(uHor, uZen, clamp(rf.y * 1.4 + 0.2, 0.0, 1.0));
+        float sd = max(dot(rf, uSun), 0.0);
+        sky += uSunCol * (pow(sd, 6.0) * 0.6 + pow(sd, 90.0) * 6.0);
+        // blue -> amber dichroic coating across the glass, a soft diagonal sheen band, and a thin dark edge
+        float band = smoothstep(0.25, 0.5, vUv.x * 0.6 + vUv.y) * (1.0 - smoothstep(0.62, 0.95, vUv.x * 0.6 + vUv.y));
+        vec3 coat = mix(vec3(0.30, 0.50, 0.95), vec3(1.0, 0.62, 0.28), clamp(fres * 2.2 + vUv.y * 0.75 - 0.15, 0.0, 1.0));
+        vec2 e = abs(vUv - 0.5) * 2.0; float edge = smoothstep(0.90, 1.0, max(e.x, e.y));
+        float refl = 0.12 + 0.60 * fres + 0.07 * band;
+        // faint emitter glow that stays visible off-axis (what you see of a powered sight from the hip)
+        vec2 eg = (vUv - vec2(0.5, 0.16)) * vec2(1.0, 1.6); retCol += vec3(1.0, 0.10, 0.04) * 0.20 * exp(-dot(eg, eg) * 60.0) * (1.0 - smoothstep(0.985, 0.9995, k));
+        vec3 col = (sky * 1.5 + vec3(0.03, 0.035, 0.045)) * coat * refl * (1.0 - edge) + retCol;
+        float alpha = clamp(0.20 + 0.32 * fres + 0.05 * band + 0.6 * edge, 0.0, 0.94);
+        gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <encodings_fragment>
+      }` }), o = new Qe(n, s);
+    return o.renderOrder = 5, o;
+  }
+  function N_() {
+    let i = [], e = [], t = [], n = [], s = (d, v, g, x, y) => {
+      let b = i.length / 3;
+      for (let m of [d, v, g, x]) i.push(m[0], m[1], m[2]);
+      e.push(0, 0, 1, 0, 1, 1, 0, 1);
+      for (let m = 0; m < 4; m++) t.push(y);
+      n.push(b, b + 1, b + 2, b, b + 2, b + 3);
+    };
+    s([-0.13, -0.13, -0.03], [0.13, -0.13, -0.03], [0.13, 0.13, -0.03], [-0.13, 0.13, -0.03], 0), s([-0.13 * 0.7, -0.13 * 0.7, -0.09], [0.13 * 0.7, -0.13 * 0.7, -0.09], [0.13 * 0.7, 0.13 * 0.7, -0.09], [-0.13 * 0.7, 0.13 * 0.7, -0.09], 0);
+    let r = 0.065, a = 0.34;
+    s([-r, 0, 0.01], [r, 0, 0.01], [r, 0, -a], [-r, 0, -a], 1), s([0, -r, 0.01], [0, r, 0.01], [0, r, -a], [0, -r, -a], 1);
+    let l = 0.17, c = 0.05, u = 0.035;
+    s([-l, -c, u], [l, -c, u], [l, c, u], [-l, c, u], 2), s([-l, 0, u + c], [l, 0, u + c], [l, 0, u - c], [-l, 0, u - c], 2), s([-0.05, -0.05, -0.01], [0.05, -0.05, -0.01], [0.05, 0.05, -0.01], [-0.05, 0.05, -0.01], 3), s([-0.03, -0.03, 0.02], [0.03, -0.03, 0.02], [0.03, 0.03, 0.02], [-0.03, 0.03, 0.02], 4);
+    let h = new nt();
+    h.setAttribute("position", new He(i, 3)), h.setAttribute("uv", new He(e, 2)), h.setAttribute("aType", new He(t, 1)), h.setIndex(n);
+    let f = new zn({ transparent: true, depthWrite: false, blending: hr, side: Sn, uniforms: { uSeed: { value: 0 }, uInt: { value: 0 }, uHeat: { value: 0 }, uJet: { value: 1 } }, vertexShader: `attribute float aType; varying vec2 vUv; varying float vType;
+      void main(){ vUv = uv; vType = aType; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`, fragmentShader: `varying vec2 vUv; varying float vType; uniform float uSeed, uInt, uHeat, uJet;
+      float h1(float n){ return fract(sin(n * 127.1 + uSeed * 311.7) * 43758.5453); }
+      void main(){
+        vec2 p = vUv * 2.0 - 1.0; float r = length(p), a = atan(p.y, p.x); float I = 0.0; vec3 tintc = vec3(1.0, 0.50, 0.16);
+        if (vType < 0.5) {
+          float n1 = 3.0 + floor(h1(1.0) * 3.0), n2 = 5.0 + floor(h1(2.0) * 4.0);
+          float pet = pow(abs(cos(a * n1 * 0.5 + h1(3.0) * 6.283)), 5.0) * (0.55 + 0.45 * h1(4.0));
+          pet += pow(abs(cos(a * n2 * 0.5 + h1(5.0) * 6.283)), 14.0) * 0.55;
+          float reach = 0.35 + 0.65 * pet;
+          I = (0.25 + pet) * smoothstep(reach, reach * 0.15, r) * (0.75 + 0.25 * sin(r * 26.0 + h1(6.0) * 20.0));
+        } else if (vType < 1.5) {
+          float y = vUv.y, x = p.x * (1.0 + 0.5 * sin(y * 17.0 + h1(7.0) * 30.0) * y);
+          float wdt = mix(0.20, 0.75, smoothstep(0.0, 0.35, y)) * (1.0 - y * 0.75);
+          I = exp(-x * x / (wdt * wdt * 0.35)) * pow(1.0 - y, 1.4) * (0.7 + 0.3 * sin(y * 31.0 + h1(8.0) * 9.0)) * 0.9;
+        } else if (vType < 2.5) {
+          float u = abs(p.x), len = 0.55 + 0.45 * h1(9.0 + step(0.0, p.x));
+          float wv = p.y * (1.0 + u * 3.0) + 0.12 * sin(u * 14.0 + h1(10.0) * 20.0) * u;
+          I = exp(-wv * wv * 22.0) * smoothstep(len, 0.06, u) * smoothstep(0.02, 0.10, u) * 0.85 * uJet;
+        } else if (vType < 3.5) {
+          I = exp(-r * r * 5.0) * 2.4 * smoothstep(1.0, 0.6, r); tintc = vec3(1.0, 0.82, 0.58);
+        } else {
+          gl_FragColor = vec4(vec3(1.0, 0.28, 0.06) * exp(-r * r * 4.0) * smoothstep(1.0, 0.5, r) * uHeat, 1.0);
+          #include <tonemapping_fragment>
+          #include <encodings_fragment>
+          return;
+        }
+        vec3 col = mix(tintc, vec3(1.0, 0.90, 0.70), clamp(I * I * 0.7, 0.0, 1.0)) * I * uInt;
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <encodings_fragment>
+      }` }), p = new Qe(h, f);
+    return p.renderOrder = 10, p.frustumCulled = false, p;
+  }
+  function sa(i, e = false) {
+    let t = i[0].index !== null, n = new Set(Object.keys(i[0].attributes)), s = new Set(Object.keys(i[0].morphAttributes)), o = {}, r = {}, a = i[0].morphTargetsRelative, l = new nt(), c = 0;
+    for (let u = 0; u < i.length; ++u) {
+      let h = i[u], f = 0;
+      if (t !== (h.index !== null)) return console.error("THREE.BufferGeometryUtils: .mergeGeometries() failed with geometry at index " + u + ". All geometries must have compatible attributes; make sure index attribute exists among all geometries, or in none of them."), null;
+      for (let p in h.attributes) {
+        if (!n.has(p)) return console.error("THREE.BufferGeometryUtils: .mergeGeometries() failed with geometry at index " + u + '. All geometries must have compatible attributes; make sure "' + p + '" attribute exists among all geometries, or in none of them.'), null;
+        o[p] === void 0 && (o[p] = []), o[p].push(h.attributes[p]), f++;
+      }
+      if (f !== n.size) return console.error("THREE.BufferGeometryUtils: .mergeGeometries() failed with geometry at index " + u + ". Make sure all geometries have the same number of attributes."), null;
+      if (a !== h.morphTargetsRelative) return console.error("THREE.BufferGeometryUtils: .mergeGeometries() failed with geometry at index " + u + ". .morphTargetsRelative must be consistent throughout all geometries."), null;
+      for (let p in h.morphAttributes) {
+        if (!s.has(p)) return console.error("THREE.BufferGeometryUtils: .mergeGeometries() failed with geometry at index " + u + ".  .morphAttributes must be consistent throughout all geometries."), null;
+        r[p] === void 0 && (r[p] = []), r[p].push(h.morphAttributes[p]);
+      }
+      if (e) {
+        let p;
+        if (t) p = h.index.count;
+        else if (h.attributes.position !== void 0) p = h.attributes.position.count;
+        else return console.error("THREE.BufferGeometryUtils: .mergeGeometries() failed with geometry at index " + u + ". The geometry must have either an index or a position attribute"), null;
+        l.addGroup(c, p, u), c += p;
+      }
+    }
+    if (t) {
+      let u = 0, h = [];
+      for (let f = 0; f < i.length; ++f) {
+        let p = i[f].index;
+        for (let d = 0; d < p.count; ++d) h.push(p.getX(d) + u);
+        u += i[f].attributes.position.count;
+      }
+      l.setIndex(h);
+    }
+    for (let u in o) {
+      let h = Ly(o[u]);
+      if (!h) return console.error("THREE.BufferGeometryUtils: .mergeGeometries() failed while trying to merge the " + u + " attribute."), null;
+      l.setAttribute(u, h);
+    }
+    for (let u in r) {
+      let h = r[u][0].length;
+      if (h === 0) break;
+      l.morphAttributes = l.morphAttributes || {}, l.morphAttributes[u] = [];
+      for (let f = 0; f < h; ++f) {
+        let p = [];
+        for (let v = 0; v < r[u].length; ++v) p.push(r[u][v][f]);
+        let d = Ly(p);
+        if (!d) return console.error("THREE.BufferGeometryUtils: .mergeGeometries() failed while trying to merge the " + u + " morphAttribute."), null;
+        l.morphAttributes[u].push(d);
+      }
+    }
+    return l;
+  }
+  function Ly(i) {
+    let e, t, n, s = -1, o = 0;
+    for (let c = 0; c < i.length; ++c) {
+      let u = i[c];
+      if (e === void 0 && (e = u.array.constructor), e !== u.array.constructor) return console.error("THREE.BufferGeometryUtils: .mergeAttributes() failed. BufferAttribute.array must be of consistent array types across matching attributes."), null;
+      if (t === void 0 && (t = u.itemSize), t !== u.itemSize) return console.error("THREE.BufferGeometryUtils: .mergeAttributes() failed. BufferAttribute.itemSize must be consistent across matching attributes."), null;
+      if (n === void 0 && (n = u.normalized), n !== u.normalized) return console.error("THREE.BufferGeometryUtils: .mergeAttributes() failed. BufferAttribute.normalized must be consistent across matching attributes."), null;
+      if (s === -1 && (s = u.gpuType), s !== u.gpuType) return console.error("THREE.BufferGeometryUtils: .mergeAttributes() failed. BufferAttribute.gpuType must be consistent across matching attributes."), null;
+      o += u.count * t;
+    }
+    let r = new e(o), a = new et(r, t, n), l = 0;
+    for (let c = 0; c < i.length; ++c) {
+      let u = i[c];
+      if (u.isInterleavedBufferAttribute) {
+        let h = l / t;
+        for (let f = 0, p = u.count; f < p; f++) for (let d = 0; d < t; d++) {
+          let v = u.getComponent(f, d);
+          a.setComponent(f + h, d, v);
+        }
+      } else r.set(u.array, l);
+      l += u.count * t;
+    }
+    return s !== void 0 && (a.gpuType = s), a;
+  }
+  function Wi(i, e, t, n = 0.02, s = "center") {
+    n = Math.min(n, i / 2 - 1e-4, e / 2 - 1e-4, t / 2 - 1e-4);
+    let o = new un(i, e, t, 3, 3, 3), r = o.attributes.position, a = o.attributes.normal, l = o.attributes.uv, c = i / 2, u = e / 2, h = t / 2, f = (p, d) => {
+      let v = Math.abs(p), g = Math.sign(p);
+      return v > d - 1e-5 ? g * d : g * (d - n);
+    };
+    for (let p = 0; p < r.count; p++) {
+      let d = f(r.getX(p), c), v = f(r.getY(p), u), g = f(r.getZ(p), h), x = Math.max(-(c - n), Math.min(c - n, d)), y = Math.max(-(u - n), Math.min(u - n, v)), b = Math.max(-(h - n), Math.min(h - n, g));
+      if (oa.set(d - x, v - y, g - b), oa.lengthSq() > 1e-10) {
+        oa.normalize();
+        let M = a.getX(p), E = a.getY(p), w = a.getZ(p);
+        (Math.abs(d) > c - 1e-5 ? 1 : 0) + (Math.abs(v) > u - 1e-5 ? 1 : 0) + (Math.abs(g) > h - 1e-5 ? 1 : 0) >= 2 ? (d = x + oa.x * n, v = y + oa.y * n, g = b + oa.z * n, a.setXYZ(p, oa.x, oa.y, oa.z)) : a.setXYZ(p, M, E, w);
+      }
+      r.setXYZ(p, d, v, g);
+      let m = Math.abs(a.getX(p)), A = Math.abs(a.getY(p)), _ = Math.abs(a.getZ(p));
+      m >= A && m >= _ ? l.setXY(p, g, v) : A >= m && A >= _ ? l.setXY(p, d, g) : l.setXY(p, d, v);
+    }
+    return s === "bottom" && o.translate(0, e / 2, 0), o;
+  }
+  function Fn(i, e = 0.03, t = 8, n = false, s = 0) {
+    let o = i.map((h) => h.isVector3 ? h : new W(h[0], h[1], h[2])), r = new Jr(o, n, "catmullrom", s), a = r.getLength(), l = Math.max(2, Math.ceil(a / Math.max(0.08, e * 3))), c = new Kr(r, Math.min(l, 400), e, t, n), u = c.attributes.uv;
+    for (let h = 0; h < u.count; h++) u.setXY(h, u.getX(h) * a, u.getY(h) * Math.PI * 2 * e);
+    return c;
+  }
+  function Ii(i) {
+    let e = i.filter(Boolean).map((l) => (l.attributes.uv || l.setAttribute("uv", new et(new Float32Array(l.attributes.position.count * 2), 2)), l.attributes.normal || l.computeVertexNormals(), l));
+    if (!e.length) return new nt();
+    let t = e.some((l) => l.attributes.color), n = e.map((l) => {
+      let c = (l.index, l);
+      if (t && !c.attributes.color) {
+        let u = new Float32Array(c.attributes.position.count * 3).fill(1);
+        c.setAttribute("color", new et(u, 3));
+      }
+      for (let u of Object.keys(c.attributes)) ["position", "normal", "uv", "color"].includes(u) || c.deleteAttribute(u);
+      return c;
+    }), s = n.every((l) => l.index), o = n.every((l) => !l.index), r = s || o ? n : n.map((l) => l.index ? l.toNonIndexed() : l);
+    return sa(r, false) || new nt();
+  }
+  var Wv = { value: 1 };
+  var AC = `
+varying vec3 vObjP; varying vec3 vWNrm; varying vec3 vONrm; uniform float uKind; uniform float uRain;
+float dh3(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float dn3(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(dh3(i), dh3(i + vec3(1,0,0)), f.x), mix(dh3(i + vec3(0,1,0)), dh3(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(dh3(i + vec3(0,0,1)), dh3(i + vec3(1,0,1)), f.x), mix(dh3(i + vec3(0,1,1)), dh3(i + vec3(1,1,1)), f.x), f.y), f.z); }
+vec2 dh2(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
+vec2 dDrops(vec2 uv, float cell, float seed){ vec2 g = uv / cell, i = floor(g), f = fract(g); float best = 0.0;
+  for (int a = -1; a <= 1; a++) for (int b = -1; b <= 1; b++) { vec2 o = vec2(float(a), float(b)); vec2 r = dh2(i + o + seed);
+    float keep = step(0.70, fract(r.x * 7.31 + r.y * 3.17)); vec2 c = o + 0.2 + 0.6 * r; float rad = (0.16 + 0.22 * fract(r.x * 13.7)) * keep;
+    float d = length(f - c); best = max(best, sqrt(max(rad * rad - d * d, 0.0))); }
+  return vec2(best * cell, step(1e-6, best)); }
+vec3 dBump(vec3 N, float h){ vec3 dpdx = dFdx(-vViewPosition), dpdy = dFdy(-vViewPosition); float dhx = dFdx(h), dhy = dFdy(h);
+  vec3 r1 = cross(dpdy, N), r2 = cross(N, dpdx); float det = dot(dpdx, r1); vec3 g = sign(det) * (dhx * r1 + dhy * r2);
+  return normalize(abs(det) * N - g); }
+`;
+  var RC = `
+vec3 dP = vObjP; vec3 dAn = abs(vONrm);
+vec2 dUV = (dAn.y > dAn.x && dAn.y > dAn.z) ? dP.xz : (dAn.x > dAn.z ? dP.zy : dP.xy);
+float dSm = dn3(dP * 36.0), dSm2 = dn3(dP * 150.0 + 7.0), dFine = dn3(dP * 2400.0);
+float dHt = 0.0, dR = 0.0;
+if (uKind < 0.5) {
+  float scuff = smoothstep(0.70, 0.9, dn3(dP * vec3(420.0, 420.0, 26.0) + 3.0));
+  float smudge = smoothstep(0.55, 0.8, dn3(dP * 55.0 + 11.0));
+  dR = (dSm - 0.5) * 0.20 + (dSm2 - 0.5) * 0.10 + (dFine - 0.5) * 0.08 + scuff * 0.18 - smudge * 0.12;
+  dHt = dFine * 0.000010 - scuff * 0.000015;
+} else if (uKind < 1.5) {
+  float ring = sin(dP.z * 5200.0) * 0.5 + 0.5, streak = dn3(vec3(dP.z * 950.0, 1.0, 2.0));
+  dR = (streak - 0.5) * 0.26 + (dSm - 0.5) * 0.14 + (dFine - 0.5) * 0.10;
+  dHt = ring * 0.000014 + dFine * 0.000010;
+} else {
+  float st = dn3(dP * 1500.0) * 0.6 + dn3(dP * 3100.0 + 5.0) * 0.4;
+  dR = (dSm - 0.5) * 0.18 + (st - 0.5) * 0.14 - smoothstep(0.6, 0.85, dSm2) * 0.10;
+  dHt = st * 0.000075;
+}
+float dUp = smoothstep(0.30, 0.75, vWNrm.y) * uRain;
+vec2 dD1 = dDrops(dUV, 0.0046, 3.0), dD2 = dDrops(dUV + 0.31, 0.0023, 9.0);
+float dDrop = max(dD1.y, dD2.y) * dUp, dDropH = max(dD1.x, dD2.x) * dUp;
+float dWet = dUp * (0.5 + 0.5 * smoothstep(0.3, 0.7, dSm));
+roughnessFactor = clamp(roughnessFactor + dR, 0.10, 1.0);
+roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.5, dWet);
+roughnessFactor = mix(roughnessFactor, 0.10, dDrop);
+diffuseColor.rgb *= 1.0 - 0.18 * dWet;
+`;
+  var CC = `
+normal = dBump(normal, dHt + dDropH * 0.32);
+`;
+  function Bf(i, e) {
+    return i.onBeforeCompile = (t) => {
+      t.uniforms.uKind = { value: e }, t.uniforms.uRain = Wv, t.vertexShader = t.vertexShader.replace("#include <common>", `#include <common>
+varying vec3 vObjP; varying vec3 vWNrm; varying vec3 vONrm;`).replace("#include <begin_vertex>", `#include <begin_vertex>
+vObjP = position; vONrm = normal; vWNrm = normalize(mat3(modelMatrix) * normal);`), t.fragmentShader = t.fragmentShader.replace("#include <common>", `#include <common>
+` + AC).replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+` + RC).replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+` + CC);
+    }, i.customProgramCacheKey = () => "pac9-detail-" + e, i;
+  }
+  return { build: w_, hands: Vv, markings: F_, lens: U_, flash: N_, detail: Bf, GUN: mi, wet: Wv, tris: Kc };
+})();
+
+
 /* 武器系统:步枪(全自动) + 手枪(半自动副武器,Q/1/2 或触屏切换) */
 const WEAPONS = {
-  rifle: { name: '几猫九式·改', magSize: 30, auto: true, dmg: 34, rof: .105, rld: 2.1, mag: 30, reserve: 60 },
+  rifle: { name: '几猫九式·改', magSize: 30, auto: true, dmg: 34, rof: .105, rld: 2.02, mag: 30, reserve: 60 },
   pistol: { name: '几猫短刃', magSize: 12, auto: false, dmg: 62, rof: .22, rld: 1.5, mag: 12, reserve: 12 },
 };
 let curWeapon = 'rifle', prevFiring = false, switchT = -1, gunPistol = null, muzzle2 = null, muzzleFlash2 = null;
-const RELOAD_DUR = 2.1; // 兼容旧引用,实际换弹时长取 WEAPONS[curWeapon].rld
 let autoReloadT = -1; // 空仓后自动换弹的倒计时(-1 = 未触发)
 let lastShot = 0, dryPlayed = false;
+/* 本次换弹的时长 / 补弹时刻 / 是否空仓(步枪空仓多一段拉机柄,共 2.66s) */
+let reloadDur = 2.1, reloadFill = 1.55, reloadEmpty = false;
 
 const raycaster = new THREE.Raycaster();
 raycaster.far = 300;
 raycaster.camera = camera; // Sprite.raycast 需要引用相机,否则 intersectObjects 会空指针
 
-/* 枪模:「几猫九式·改」能量突击步枪(程序化拼装,科技感) */
+/* 枪模:「几猫九式·改」= 原版 Saltline 的 PAC-9 程序化枪模(整机移植,铭牌换成几猫) */
 const gun = new THREE.Group();
 /* 视角模型通道(Saltline 做法):独立相机 FOV 54,世界画完后清深度再叠画一遍。
    枪挂在随主相机位姿同步的 rig 上、整棵树在图层 1:不进倒影 / 测光,也不随开镜 FOV 缩放 */
 let viewCam = null, viewPass = null;
 const viewRig = new THREE.Group();
 scene.add(viewRig);
-/* 视角模型专属补光(Saltline viewFill):挂在 rig 上跟着相机走,只在图层 1 被收集——
-   枪身常处在建筑阴影里,不补光就是一团死黑 */
+/* 视角模型专属补光:挂在 rig 上跟着相机走,只在图层 1 被收集。
+   现在只给手枪用——原版步枪(PAC-9)的视图模型不挂灯,只吃环境反射,见 updateGun */
 const viewKey = new THREE.DirectionalLight(0xffe2c4, 1.6);
 viewKey.position.set(-.6, 1, .35);
 viewKey.target.position.set(.2, -.25, -1);
@@ -3170,113 +4066,157 @@ function renderFrame() {
     renderer.autoClear = false; renderer.clearDepth(); renderer.render(scene, viewCam); renderer.autoClear = true;
   }
 }
-let magMesh, muzzle, muzzleFlash, muzzleLight, reticleMesh, gunCellMat, ammoPanelTex;
-let panel, handR, foreR, handL, foreL, handPistol, forePistol, magAnchor;
-let stockMesh, buttPadMesh;
-let plate, plateP; // Saltline 融合:枪身铭牌贴花
-function makeAmmoPanelTex() {
-  const c = document.createElement('canvas'); c.width = 64; c.height = 32;
-  ammoPanelTex = new THREE.CanvasTexture(c);
-  ammoPanelTex.colorSpace = THREE.SRGBColorSpace;
-  drawAmmoPanel(30);
-  return ammoPanelTex;
-}
-function drawAmmoPanel(n) {
-  if (!ammoPanelTex) return;
-  const g = ammoPanelTex.image.getContext('2d');
-  g.fillStyle = 'rgba(5,12,17,.92)'; g.fillRect(0, 0, 64, 32);
-  g.strokeStyle = 'rgba(55,226,255,.55)'; g.lineWidth = 2; g.strokeRect(1.5, 1.5, 61, 29);
-  g.fillStyle = n <= 6 ? '#ff8a4a' : '#5ce6ff';
-  g.font = 'bold 21px Consolas, monospace';
-  g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText(String(n).padStart(2, '0'), 32, 17);
-  ammoPanelTex.needsUpdate = true;
-}
+let muzzle, muzzleLight;                      // muzzle:世界锚点(曳光 / 抛壳起点)
+let magMesh, roundMesh;                       // 弹匣 / 匣内子弹(空匣不画)
+let flashGroup, flashCore, flashGlow, boltMesh, magGroup, handLGroup, indexMesh, markMesh;   // PAC-9 可动部件与贴花
+let idxA = null, idxB = null, fingerT = 0, fingerLast = -1;            // 扳机指两个姿态的属性 + 插值进度
+let flashT = 0, flashDur = .05, boltT = 9, boltLocked = false;
+const PAC_FLASH = { uInt: 9.5, uHeat: 2.2 };   // 枪口焰亮度 / 余热(过高会让泛光出黑块,见 updateGun)         // 枪口焰剩余时间 / 枪机计时 / 空仓挂机
+let trackReload, trackRack, magBase, qInvMag, handRest;                // 左手换弹关键帧轨道与基准
+let handPistol, forePistol;
+let plateP; // 手枪铭牌贴花(Saltline canvas 铭牌做法)
+const magRest = new THREE.Vector3(), _va = new THREE.Vector3(), _qa = new THREE.Quaternion();
+const PAC_MATS = [];   // PAC-9 全部材质(调环境反射强度用)
+let pacEnv = 5;       // PAC-9 的环境反射强度倍率(原版环境强度 1.35,但原版天空的辐射量约是我这边烘出的 3.7 倍)
+/* 步枪视角模型补光倍率:原版视图模型不挂灯、只吃环境反射,但原版天空在太阳方向有大片暖光;
+   我的天空云层更厚、环境偏冷,所以留一路暖天光(pacHemi)把顶面的暖调补回来 */
+const PAC_LIGHT = { key: 0, hemi: .35 };
+const pacHemi = new THREE.HemisphereLight(0xf6e9dc, 0x141a24, 0);   // 低饱和暖白:补亮度与一点暖调,不把卡其手套推成亮黄
+pacHemi.layers.set(1);
+viewRig.add(pacHemi);
+/* 姿态常量:步枪 = 原版腰射 eu / 开镜 qv / 换弹下压 nu,手枪沿用旧值 */
+const PAC_POSE = {
+  hip: { p: [.118, -.122, -.275], r: [.034, .085, -.03] },
+  ads: { p: [0, -.069, -.135], r: [0, 0, 0] },
+  reload: { p: [-.03, .1, -.02], r: [.46, .22, -.8] },
+};
+const PISTOL_POSE = {
+  hip: { p: [.21, -.23, -.44], r: [0, 0, 0] },
+  ads: { p: [0, -.078, -.3], r: [0, 0, 0] },
+  reload: { p: [0, 0, 0], r: [0, 0, 0] },
+};
 function buildGun() {
-  const matBody = new THREE.MeshStandardMaterial({ color: 0x161a21, roughness: .38, metalness: .72 });  // 钨钢机匣
-  const matPanel = new THREE.MeshStandardMaterial({ color: 0x1d232e, roughness: .3, metalness: .8 });   // 面板甲
-  const matDark2 = new THREE.MeshStandardMaterial({ color: 0x0f131a, roughness: .5, metalness: .6 });   // 深色件
-  const matGlow = new THREE.MeshStandardMaterial({ color: 0x0a2a33, emissive: 0x37e2ff, emissiveIntensity: 2.2, roughness: .4 }); // 能量辉光条
-  gunCellMat = new THREE.MeshStandardMaterial({ color: 0x0c1c26, emissive: 0x2ad4ff, emissiveIntensity: 1.6, transparent: true, opacity: .94, roughness: .3 }); // 能量弹匣
-  const mk = (w, h, d, mat, x, y, z, rx = 0) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    m.position.set(x, y, z); m.rotation.x = rx;
-    m.userData.jmBody = true;   // 标记:CC0 枪模加载成功后移除的程序化枪身
-    gun.add(m); return m;
+  const t = SLGUN.build(), G = SLGUN.GUN;
+  const mesh = (geo, mat) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.castShadow = false; m.receiveShadow = true; m.frustumCulled = false;
+    return m;
   };
-  // —— 上下两段式机匣 + 顶部导轨 ——
-  mk(.078, .05, .5, matBody, 0, .028, -.05);
-  mk(.072, .078, .42, matBody, 0, -.038, -.02);
-  mk(.076, .02, .52, matPanel, 0, .062, -.05);
-  for (let i = 0; i < 5; i++) mk(.078, .008, .022, matDark2, 0, .075, -.24 + i * .09);   // 导轨齿
-  // —— 护木 + 发光散热鳍 ——
-  mk(.06, .06, .3, matPanel, 0, -.005, -.4);
-  for (let i = 0; i < 3; i++) mk(.064, .012, .05, matGlow, 0, .016, -.33 - i * .09);
-  // —— 枪管 + 双线圈环 ——
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(.014, .014, .3, 10), matDark2);
-  barrel.rotation.x = Math.PI / 2; barrel.position.set(0, .012, -.63); barrel.userData.jmBody = true; gun.add(barrel);
-  const ringGeo = new THREE.TorusGeometry(.03, .007, 6, 16);
-  const ring1 = new THREE.Mesh(ringGeo, matGlow); ring1.position.set(0, .012, -.55); ring1.userData.jmBody = true; gun.add(ring1);
-  const ring2 = new THREE.Mesh(ringGeo, matGlow); ring2.position.set(0, .012, -.66); ring2.userData.jmBody = true; gun.add(ring2);
-  // —— 能量喷口 ——
-  mk(.034, .034, .07, matDark2, 0, .012, -.8);
-  mk(.018, .018, .034, matGlow, 0, .012, -.845);
-  // —— 能量弹匣(半透明发光,换弹动画引用;挂在锚点组上,换模后仅移动锚点) ——
-  magMesh = mk(.052, .17, .1, gunCellMat, 0, -.15, .02, .14);
-  magMesh.userData.jmBody = false;
-  magAnchor = new THREE.Group(); gun.add(magAnchor); magAnchor.add(magMesh);
-  // —— 握把 / 骨架枪托 ——
-  mk(.044, .12, .058, matDark2, 0, -.128, .16, .18);
-  mk(.04, .05, .2, matBody, 0, -.02, .32);
-  mk(.012, .08, .045, matBody, 0, -.058, .4);
-  // —— 全息瞄具 ——
-  mk(.05, .026, .13, matBody, 0, .085, -.12);
-  mk(.006, .05, .12, matDark2, -.024, .108, -.12);
-  mk(.006, .05, .12, matDark2, .024, .108, -.12);
-  mk(.05, .006, .12, matDark2, 0, .136, -.12);
-  mk(.028, .01, .018, matGlow, .026, .088, -.06);   // 瞄具能量接头
-  reticleMesh = new THREE.Mesh(new THREE.PlaneGeometry(.05, .05),
-    new THREE.MeshBasicMaterial({ map: texRing(), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
-  reticleMesh.position.set(0, .108, -.06);
-  gun.add(reticleMesh);
-  // —— 枪身弹药读数屏(实时刷新) ——
-  panel = new THREE.Mesh(new THREE.PlaneGeometry(.052, .026),
-    new THREE.MeshBasicMaterial({ map: makeAmmoPanelTex(), transparent: true }));
-  panel.position.set(-.04, .012, .04); panel.rotation.y = -Math.PI / 2;
-  gun.add(panel);
-  // —— 侧面铭牌(Saltline canvas 铭牌做法:阳极深板 + 雕刻字 + 角螺钉 + 导轨刻度) ——
-  plate = new THREE.Mesh(new THREE.PlaneGeometry(.11, .0275),
-    new THREE.MeshStandardMaterial({ map: texGunPlate('几猫九式·改', 'JIMAO ARMS WORKS · JIMAO PORT', 'CAL 5.8×40   SN JM-004217', '几猫突击队制式 — B4 ARMOURY'), roughness: .45, metalness: .55 }));
-  plate.position.set(-.041, .048, .1); plate.rotation.y = -Math.PI / 2;
-  gun.add(plate);
-  // —— 护木 M-LOK 槽(程序化枪身专属;换装 GLTF 后随 jmBody 一并移除) ——
-  for (let i = 0; i < 4; i++) {
-    mk(.004, .017, .032, matDark2, .032, -.005, -.31 - i * .06);
-    mk(.004, .017, .032, matDark2, -.032, -.005, -.31 - i * .06);
+  const std = o => { const m = new THREE.MeshStandardMaterial(Object.assign({ vertexColors: true }, o)); m.fog = false; return m; };
+  /* 原版五种材质:顶点色是 HDR 倍数(钢件 5.5×),基色取得极暗,明暗全靠环境反射 */
+  const matAno = std({ color: new THREE.Color(.0085, .009, .0105), roughness: .4, metalness: .45 });
+  const matPhos = std({ color: new THREE.Color(.016, .016, .0165), roughness: .5, metalness: .7 });
+  const matPoly = std({ color: new THREE.Color(.0125, .0128, .0135), roughness: .62, metalness: 0 });
+  const matTan = std({ color: new THREE.Color(.105, .08, .05), roughness: .62, metalness: 0 });
+  const matMatte = std({ color: 0xffffff, roughness: .92, metalness: 0 });
+  const matBrass = std({ color: 0xffffff, roughness: .34, metalness: 1 });
+  const matGlove = std({ color: 0x232622, roughness: .95, metalness: 0 });
+  matGlove.name = 'pac9_glove';
+  // 微表面:磨痕 / 磷化纹 / 聚合物颗粒 + 雨珠(原版 Bf)
+  SLGUN.detail(matAno, 0); SLGUN.detail(matPhos, 1); SLGUN.detail(matPoly, 2); SLGUN.detail(matTan, 2);
+  slAddFx(matGlove, [.3, .7, .6, 0]);   // 原版 glove_fabric 的湿参数:略暗化、变滑、无雨珠
+  for (const m of [matAno, matPhos, matPoly, matTan, matMatte, matBrass, matGlove]) {
+    m.envMapIntensity = (m === matGlove ? .6 : 1) * pacEnv;   // 原版视图模型通道的环境强度(viewFill = 1.35×)
+    PAC_MATS.push(m);
   }
-  // —— 侧面能量导管 ——
-  mk(.008, .012, .36, matGlow, -.038, .024, -.18);
-  // —— 枪口锚点 / 枪口焰 / 枪口灯 ——
-  muzzle = new THREE.Object3D(); muzzle.position.set(0, .012, -.87); gun.add(muzzle);
-  muzzleFlash = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTex, color: 0xffd090, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-  muzzleFlash.scale.set(.26, .26, 1); muzzleFlash.visible = false;
-  muzzle.add(muzzleFlash);
+  gun.add(mesh(t.ano, matAno), mesh(t.gun, matPhos), mesh(t.poly, matPoly), mesh(t.plain, matMatte));
+  boltMesh = mesh(t.bolt, matPhos);
+  gun.add(boltMesh);
+  magGroup = new THREE.Group();
+  magGroup.position.fromArray(G.magPos);
+  magRest.copy(magGroup.position);
+  magMesh = mesh(t.mag, matTan);
+  roundMesh = mesh(t.round, matBrass);
+  magGroup.add(magMesh, roundMesh);
+  gun.add(magGroup);
+  /* 铭牌贴花(canvas 贴图):HUD 同款三套字体就绪后重画一次 */
+  const MARKS = [
+    ['model', -0.0168, -0.0315, 0.064, 95e-4, 'L'], ['maker', -0.0168, -0.042, 0.064, 3e-3, 'L'], ['cal', -0.0168, -0.0465, 0.064, 28e-4, 'L'], ['prop', -0.0168, -0.071, 0.066, 26e-4, 'L'],
+    ['auto', -0.0168, -0.027, -0.0335, 36e-4, 'L'], ['semi', -0.0168, -0.0262, -0.049, 36e-4, 'L'], ['safe', -0.0168, -0.0362, -0.062, 36e-4, 'L'], ['rack', -0.0168, -4e-3, -0.205, 0.02, 'L'], ['warn', -0.0181, -0.01, 0.03, 62e-4, 'L'], ['optic', -0.0195, 0.0735, 0.021, 24e-4, 'L'],
+    ['model', 0.0168, -0.0315, 0.068, 95e-4, 'R'], ['warn', 0.0168, -0.066, 0.066, 75e-4, 'R'], ['rack', 0.0168, -4e-3, -0.205, 0.02, 'R'], ['auto', 0.0168, -0.027, -0.0335, 36e-4, 'R'], ['safe', 0.0168, -0.0362, -0.062, 36e-4, 'R'], ['optic', 0.0195, 0.0735, 0.021, 24e-4, 'R'], ['cal', 0.0181, 0.0245, -0.055, 26e-4, 'R'],
+    ['r2', 0, 0.04365, -0.0816, 3e-3, 'T'], ['r4', 0, 0.04365, -0.0616, 3e-3, 'T'], ['r6', 0, 0.04365, 0.0584, 3e-3, 'T'], ['r8', 0, 0.04365, 0.0784, 3e-3, 'T'], ['r10', 0, 0.04365, 0.0984, 3e-3, 'T'], ['r12', 0, 0.04365, 0.1184, 3e-3, 'T'],
+  ];
+  try {
+    markMesh = SLGUN.markings(MARKS);
+    markMesh.material.fog = false;
+    gun.add(markMesh);
+    const redraw = () => {
+      if (!markMesh || !markMesh.parent) return;
+      const fresh = SLGUN.markings(MARKS);
+      fresh.material.fog = false;
+      fresh.layers.set(1);
+      gun.remove(markMesh);
+      markMesh.material.map.dispose();
+      markMesh.material.dispose();
+      markMesh = fresh;
+      gun.add(fresh);
+    };
+    if (document.fonts && document.fonts.load) {
+      Promise.all(['700 20px "Big Shoulders Display"', '600 20px "Barlow Condensed"', '500 20px "IBM Plex Mono"'].map(f => document.fonts.load(f))).then(redraw, () => {});
+    }
+  } catch (e) { console.warn('[jimao] 铭牌贴花跳过', e); }
+  /* 红点镜片(玻璃里直接画红点 + 二向色镀膜反射)与枪口焰 */
+  gun.add(SLGUN.lens(G.window.map(p => [p[0] * 1.01, (p[1] - G.sightY) * 1.01 + G.sightY]), G.lensF + 25e-4));
+  /* 枪口焰:两层星芒 sprite(核心亮白 + 外层暖橙)。原版的五类面片着色器在本作的 HDR + 泛光链里会出黑块,
+     这里改用 sprite 叠加,形态朴素但干净可控 */
+  flashGroup = new THREE.Group();
+  flashGroup.position.fromArray(G.muzzle);
+  const mkFlash = (sz, col, op) => {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTex, color: col, transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    sp.scale.setScalar(sz);
+    flashGroup.add(sp);
+    return sp;
+  };
+  flashCore = mkFlash(.11, 0xfff6e2, 1);
+  flashGlow = mkFlash(.30, 0xffa95a, .8);
+  flashGroup.visible = false;
+  gun.add(flashGroup);
+  muzzle = new THREE.Object3D(); muzzle.position.fromArray(G.muzzle); gun.add(muzzle);
   muzzleLight = new THREE.PointLight(0xffb36b, 0, 8, 2);
-  muzzleLight.position.set(0, .05, -.8); gun.add(muzzleLight);
-  muzzleLight.layers.enable(1);   // 枪口焰同时照亮枪身
-  // —— 第一人称双手(右手握把 + 左手护木) ——
-  const matGlove = vmFabric(0x181c24);
-  const matSleeve = vmFabric(0x1f2634);
-  foreR = new THREE.Mesh(new THREE.BoxGeometry(.085, .085, .3), matSleeve);
-  foreR.position.set(.02, -.055, .2); foreR.rotation.x = .5; gun.add(foreR);
-  handR = new THREE.Mesh(new THREE.BoxGeometry(.07, .09, .13), matGlove);
-  handR.position.set(0, -.118, .15); handR.rotation.x = .18; gun.add(handR);
-  foreL = new THREE.Mesh(new THREE.BoxGeometry(.085, .085, .34), matSleeve);
-  foreL.position.set(-.095, -.1, -.22); foreL.rotation.set(.5, -.35, .18); gun.add(foreL);
-  handL = new THREE.Mesh(new THREE.BoxGeometry(.075, .095, .14), matGlove);
-  handL.position.set(-.028, -.052, -.36); handL.rotation.y = .2; gun.add(handL);
-  gun.traverse(o => { o.castShadow = false; o.receiveShadow = true; if (o.material) o.material.fog = false; });
-  gun.position.set(.22, -.24, -.46);
+  muzzleLight.position.set(0, .02, G.muzzle[2] + .3); gun.add(muzzleLight);
+  // 不开图层 1:原版的枪口焰不照亮枪身,视图模型只吃环境反射(手枪仍开,见 switchWeapon)
+  const quat = (x, y, z) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z));
+  const localDir = (q, v, mirror) => {   // 世界方向 → 手部局部方向(左手镜像)
+    const o = new THREE.Vector3(v[0], v[1], v[2]).normalize().applyQuaternion(q.clone().invert());
+    if (mirror) o.x *= -1;
+    return [o.x, o.y, o.z];
+  };
+  /* 右手:握把手枪式握把;食指在「贴扳机墙 / 扣扳机」两个姿态间按扳机插值 */
+  const qR = quat(-.24, 0, 0).multiply(quat(0, 0, -Math.PI / 2));
+  const handR = SLGUN.hands({ mirror: false, fingers: [null, [.62, 1.72, .8, 0], [.68, 1.7, .8, -.03], [.74, 1.66, .8, -.09]], indexPoses: [[.1, .16, .1, .05], [.46, 1.15, .5, 0]], thumb: [localDir(qR, [-.85, .05, -.5]), localDir(qR, [-.6, -.05, -.8]), localDir(qR, [-.05, -.2, -.97])], forearm: localDir(qR, [.27, -.44, .86]), sleeve: .34 });
+  const handRig = new THREE.Group();
+  handRig.quaternion.copy(qR);
+  handRig.position.fromArray(G.grip).sub(new THREE.Vector3(.006, -.031, -.085).applyQuaternion(qR));
+  handRig.add(mesh(handR.fabric, matGlove));
+  indexMesh = mesh(handR.index[0].clone(), matGlove);
+  idxA = handR.index[0].attributes; idxB = handR.index[1].attributes;
+  handRig.add(indexMesh);
+  gun.add(handRig);
+  /* 左手(镜像):腰射托护木;换弹时按关键帧伸到弹匣井 / 拉机柄 */
+  const qL = quat(0, 0, Math.PI / 2).multiply(quat(.06, 0, 0));
+  const handL = SLGUN.hands({ mirror: true, fingers: [[1.27, 1.42, .75, .02], [1.3, 1.45, .75, 0], [1.3, 1.45, .75, -.02], [1.33, 1.45, .75, -.05]], thumb: [localDir(qL, [0, .25, -.97], true), localDir(qL, [.05, .1, -.99], true), localDir(qL, [0, 0, -1], true)], forearm: localDir(qL, [-.5, -.35, .79], true), sleeve: .34 });
+  handLGroup = new THREE.Group();
+  handLGroup.add(mesh(handL.fabric, matGlove));
+  gun.add(handLGroup);
+  const pivot = new THREE.Vector3(0, -.015, -.055);
+  const pose = (q, p, base = pivot) => ({ q: q.clone(), p: new THREE.Vector3(p[0], p[1], p[2]).sub(base.clone().applyQuaternion(q)) });
+  const shift = (P, dx, dy, dz, altQ) => ({ q: altQ ? altQ.clone() : P.q.clone(), p: P.p.clone().add(new THREE.Vector3(dx, dy, dz)) });
+  const qMag = quat(0, 0, Math.PI / 2).multiply(quat(.12, 0, 0));
+  handRest = pose(qL, [-.015, -.062, -.236]);
+  const atMag = pose(qMag, [-.0135, -.15, -.0745]);
+  const low = shift(atMag, -.035, -.02, .01);
+  const fetch = shift(atMag, -.06, -.3, .13, qMag.clone().multiply(quat(-.5, 0, .25)));
+  const seat = shift(atMag, 0, -.035, .004), tap1 = shift(atMag, -.004, -.06, 0), tap2 = shift(atMag, 0, -.012, 0);
+  const qBolt = quat(-.6, 0, 0).multiply(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, -1, 0))));
+  const atBolt = pose(qBolt, [G.handlePos[0] - .004, G.handlePos[1], G.handlePos[2]], new THREE.Vector3(0, -.024, -.118));
+  trackReload = [[0, handRest], [.1, handRest], [.36, low], [.44, atMag], [.5, atMag], [.8, fetch], [.98, fetch], [1.28, seat], [1.35, atMag], [1.45, tap1], [1.52, tap2], [1.62, atMag], [1.7, low], [2.02, handRest], [9, handRest]];
+  trackRack = [...trackReload.slice(0, 12), [1.7, low], [1.96, atBolt], [2.02, atBolt], [2.14, shift(atBolt, 0, 0, G.boltTravel)], [2.19, shift(atBolt, 0, 0, G.boltTravel)], [2.26, atBolt], [2.36, atBolt], [2.66, handRest], [9, handRest]];
+  magBase = atMag;
+  qInvMag = qMag.clone().invert();
+  handLGroup.position.copy(handRest.p);
+  handLGroup.quaternion.copy(handRest.q);
+  gun.rotation.order = 'YXZ';
+  gun.position.fromArray(PAC_POSE.hip.p);
   viewModelLayer(gun);
   viewRig.add(gun);
 }
@@ -3323,10 +4263,9 @@ function buildPistol() {
 }
 
 /* —— CC0 枪模融合:Quaternius「Low Poly Animated Guns」(opengameart.org, 公有领域) ——
-   P90 → 几猫九式·改 / Pistol → 几猫短刃。
-   程序化枪模保留为加载失败兜底;加载成功后仅替换枪身网格,
-   枪口锚点 / 能量弹匣锚点 / 全息瞄具 / 弹药读数屏 / 双手全部重接到模型上,
-   后坐 / 摇摆 / ADS / 换弹动画逻辑零改动。 */
+   Pistol → 几猫短刃(副武器)。程序化手枪保留为加载失败兜底;加载成功后仅替换枪身网格,
+   枪口锚点 / 铭牌 / 手重接到模型上,后坐 / ADS / 换弹逻辑零改动。
+   (步枪已换成原版 PAC-9 的整机移植,见 SLGUN;jm-rifle.glb 不再加载) */
 const GUN_MODEL_BASE = '/images/jimao/';
 function prepModelMat(root) {
   root.traverse(o => {
@@ -3351,42 +4290,6 @@ function clearBody(g) {
     if (c.userData && c.userData.jmBody) g.remove(c);
   }
 }
-function dressRifle(gltf) {
-  clearBody(gun);
-  const model = gltf.scene;
-  prepModelMat(model);
-  /* 参数由顶点投影标定得出:bulk 屏幕中位 (1064,623),枪口深度 .78,膛线高 .108 与全息瞄具线重合 */
-  model.scale.setScalar(.05);
-  model.rotation.y = Math.PI;              // 枪口指向 -Z
-  model.position.set(.028, .126, .012);
-  gun.add(model);
-  gun.userData.jmModel = model;
-  muzzle.position.set(0, .108, -.23);      // 枪口锚点 → P90 枪口
-  muzzleLight.position.set(0, .13, -.16);
-  magAnchor.position.set(0, -.044, .011);  // 能量弹匣 → 下挂位(与 updateGun 基准一致)
-  magAnchor.rotation.x = -1.5;
-  magAnchor.scale.setScalar(.72);
-  // 肩托:P90 模型尾部平直,补一块枪托衔接肩部;开镜时随双手一起淡出(避免穿越近裁剪面突现)
-  stockMesh = new THREE.Mesh(new THREE.BoxGeometry(.066, .092, .18), new THREE.MeshStandardMaterial({ color: 0x161a21, roughness: .38, metalness: .72 }));
-  stockMesh.position.set(0, .03, .26);
-  stockMesh.rotation.x = .1;
-  gun.add(stockMesh);
-  buttPadMesh = new THREE.Mesh(new THREE.BoxGeometry(.072, .1, .03), new THREE.MeshStandardMaterial({ color: 0x0f131a, roughness: .55, metalness: .55 }));
-  buttPadMesh.position.set(0, .048, .355);
-  buttPadMesh.rotation.x = .1;
-  gun.add(buttPadMesh);
-  handR.position.set(.01, -.01, .1); handR.rotation.set(.15, 0, 0);   // 右手握中后段
-  foreR.position.set(.03, -.05, .16); foreR.rotation.set(.5, 0, 0);
-  handL.position.set(0, -.005, -.12); handL.rotation.set(0, .1, 0);   // 左手托中前段
-  foreL.position.set(-.04, -.05, -.18); foreL.rotation.set(.45, -.15, .1);
-  panel.position.set(-.05, .11, 0);        // 弹药读数屏贴左侧
-  panel.rotation.y = -Math.PI / 2;
-  plate.position.set(-.051, .11, .07);     // 铭牌贴机匣左侧、弹药屏后方(顶点投影标定)
-  plate.rotation.y = -Math.PI / 2;
-  plate.scale.setScalar(1.2);
-  reticleMesh.position.set(0, .108, -.06); // 瞄具高度 = 膛线 .108,ADS 居中
-  viewModelLayer(gun);
-}
 function dressPistol(gltf) {
   clearBody(gunPistol);
   const model = gltf.scene;
@@ -3408,13 +4311,9 @@ function dressPistol(gltf) {
 }
 function loadGunModels() {
   const loader = new GLTFLoader();
-  const fail = w => e => console.warn('[jimao] ' + w + '模型加载失败,保留程序化枪模', e);
-  loader.load(GUN_MODEL_BASE + 'jm-rifle.glb',
-    g => { try { dressRifle(g); } catch (e) { console.warn('[jimao] 步枪融合失败,保留程序化枪模', e); } },
-    undefined, fail('步枪'));
   loader.load(GUN_MODEL_BASE + 'jm-pistol.glb',
     g => { try { dressPistol(g); } catch (e) { console.warn('[jimao] 手枪融合失败,保留程序化枪模', e); } },
-    undefined, fail('手枪'));
+    undefined, e => console.warn('[jimao] 手枪模型加载失败,保留程序化枪模', e));
 }
 
 function shoot() {
@@ -3467,10 +4366,22 @@ function shoot() {
   recoilHeat = Math.min(1, recoilHeat + .11);
   recoilPitch += .011 + rand(0, .004);
   gunKick = 1;
-  const flash = curWeapon === 'rifle' ? muzzleFlash : muzzleFlash2;
-  flash.visible = true;
-  flash.material.rotation = rand(0, 6.3);
-  flash.scale.setScalar(curWeapon === 'rifle' ? rand(.3, .45) : rand(.2, .3));
+  // 枪口焰:步枪 = 原版 PAC-9 的着色器焰(每发换种子 / 喷流,开镜时缩小),枪机同时开始往返,打空则挂机
+  if (curWeapon === 'rifle') {
+    flashT = flashDur = .045 + rand(0, .02);
+    boltT = 0;
+    if (game.mag <= 0) boltLocked = true;
+    flashGroup.visible = true;
+    flashCore.material.rotation = rand(0, 6.28);
+    flashGlow.material.rotation = rand(0, 6.28);
+    const fsc = rand(.85, 1.2) * lerp(1, .62, adsT);
+    flashCore.scale.setScalar(.11 * fsc);
+    flashGlow.scale.setScalar(.30 * fsc * rand(.9, 1.15));
+  } else {
+    muzzleFlash2.visible = true;
+    muzzleFlash2.material.rotation = rand(0, 6.3);
+    muzzleFlash2.scale.setScalar(rand(.2, .3));
+  }
   muzzleLight.intensity = 30;
   spawnCasing();
   if (curWeapon === 'rifle') AudioFX.shot(); else AudioFX.shotPistol();
@@ -3485,6 +4396,10 @@ function startReload() {
   const W = WEAPONS[curWeapon];
   if (reloading || switchT >= 0 || game.mag >= W.magSize || game.reserve <= 0 || player.dead) return;
   reloading = true; reloadT = 0;
+  // 步枪沿用原版编排:战术换弹 2.02s、空仓 2.66s(多一段拉机柄),弹匣入井的 1.345s 补弹;其他武器在结束前 0.55s 补弹
+  reloadEmpty = curWeapon === 'rifle' && game.mag <= 0;
+  reloadDur = reloadEmpty ? 2.66 : W.rld;
+  reloadFill = curWeapon === 'rifle' ? 1.345 : reloadDur - .55;
   AudioFX.reload();
 }
 function finishReloadStep() {
@@ -3492,6 +4407,7 @@ function finishReloadStep() {
   const need = W.magSize - game.mag;
   const take = Math.min(need, game.reserve);
   game.mag += take; game.reserve -= take;
+  if (!reloadEmpty) boltLocked = false;   // 满匣入井,枪机复位;空仓则等左手拉机柄
   updateAmmoHUD();
 }
 function switchWeapon(w) {
@@ -3505,7 +4421,9 @@ function switchWeapon(w) {
   gun.visible = w === 'rifle';
   if (gunPistol) gunPistol.visible = w === 'pistol';
   (w === 'rifle' ? gun : gunPistol).add(muzzleLight);  // 枪口灯跟随武器
-  muzzleLight.position.set(0, .05, -.7);
+  muzzleLight.position.set(0, .05, w === 'rifle' ? -.25 : -.7);
+  // 枪口灯只照世界;手枪另外照一层枪身,步枪不开(原版枪口焰不照亮枪身)
+  if (w === 'pistol') muzzleLight.layers.enable(1); else muzzleLight.layers.disable(1);
   switchT = 0; adsT = 0; dryPlayed = false; autoReloadT = -1;
   updateAmmoHUD();
   AudioFX.ui();
@@ -3607,6 +4525,55 @@ function updateCamera(dt) {
   }
 }
 
+/* 采样关键帧轨道 → 左手位置 _va / 姿态 _qa */
+function trackPose(track, t) {
+  let i = 0;
+  while (i < track.length - 2 && t > track[i + 1][0]) i++;
+  const a = track[i], b = track[i + 1];
+  const k = ss(0, 1, (t - a[0]) / Math.max(1e-4, b[0] - a[0]));
+  _va.copy(a[1].p).lerp(b[1].p, k);
+  _qa.copy(a[1].q).slerp(b[1].q, k);
+}
+/* PAC-9 部件:枪机往返与空仓挂机、扳机指、左手与弹匣的换弹编排 */
+function updatePacParts(dt) {
+  boltT += dt;
+  let rack = 0;
+  if (reloading && reloadEmpty) {
+    // 空仓换弹:2.02s 左手到拉机柄,2.19s 松手释放枪机
+    if (reloadT >= 2.02) rack = reloadT < 2.14 ? ss(0, 1, (reloadT - 2.02) / .12) : reloadT < 2.19 ? 1 : Math.max(0, 1 - (reloadT - 2.19) / .035);
+    if (reloadT >= 2.19) boltLocked = false;
+  }
+  const back = boltT < .072 ? Math.sin(Math.PI * boltT / .072) : 0;
+  boltMesh.position.z = SLGUN.GUN.boltTravel * Math.max(Math.max(back, boltLocked && boltT > .036 ? .86 : 0) * .95, rack);
+  // 扳机指:按住扳机时从「贴扳机墙」过渡到「扣扳机」
+  fingerT += ((firing && game.mag > 0 && !reloading ? 1 : 0) - fingerT) * Math.min(1, dt * 30);
+  if (Math.abs(fingerT - fingerLast) >= .004) {
+    fingerLast = fingerT;
+    const P = indexMesh.geometry.attributes.position, N = indexMesh.geometry.attributes.normal;
+    const p0 = idxA.position.array, p1 = idxB.position.array, n0 = idxA.normal.array, n1 = idxB.normal.array;
+    for (let i = 0; i < p0.length; i++) {
+      P.array[i] = p0[i] + (p1[i] - p0[i]) * fingerT;
+      N.array[i] = n0[i] + (n1[i] - n0[i]) * fingerT;
+    }
+    P.needsUpdate = true; N.needsUpdate = true;
+  }
+  magGroup.quaternion.identity();
+  magGroup.position.copy(magRest);
+  if (reloading) {
+    trackPose(reloadEmpty ? trackRack : trackReload, reloadT);
+    handLGroup.position.copy(_va);
+    handLGroup.quaternion.copy(_qa);
+    if (reloadT >= .47 && reloadT < 1.345) {   // 弹匣离井期间跟着左手
+      _qa.multiply(qInvMag);
+      magGroup.quaternion.copy(_qa);
+      magGroup.position.copy(magRest).sub(magBase.p).applyQuaternion(_qa).add(_va);
+    }
+  } else {
+    handLGroup.position.copy(handRest.p);
+    handLGroup.quaternion.copy(handRest.q);
+  }
+  roundMesh.visible = game.mag > 0 || (reloading && reloadT >= .86);   // 空匣不画子弹,换到一半换上满匣
+}
 function updateGun(dt) {
   // 空仓自动换弹:松开扳机一小段时间后自动上弹
   if (autoReloadT >= 0) {
@@ -3616,26 +4583,29 @@ function updateGun(dt) {
       if (autoReloadT >= .45) { autoReloadT = -1; startReload(); }
     }
   }
+  const isRifle = curWeapon === 'rifle';
   gunKick = Math.max(0, gunKick - dt * 7);
-  if (gunCellMat) gunCellMat.emissiveIntensity = 1.5 + Math.sin(nowSec * 5) * .4; // 弹匣能量呼吸
-  if (muzzleFlash.visible && game.elapsed - lastShot > .045) muzzleFlash.visible = false;
+  // 枪口焰:PAC-9 用原版着色器焰,强度按剩余时间开方衰减,连射后枪口有余辉;手枪是贴图焰
+  if (flashGroup) {
+    flashT -= dt;
+    const k = clamp(flashT / flashDur, 0, 1);
+    flashGroup.visible = k > 0;
+    flashGlow.material.opacity = .8 * k * PAC_FLASH.uInt / 9.5;
+    flashCore.material.opacity = k;
+  }
+  if (muzzleFlash2 && muzzleFlash2.visible && game.elapsed - lastShot > .045) muzzleFlash2.visible = false;
   muzzleLight.intensity = Math.max(0, muzzleLight.intensity - dt * 160);
   if (reloading) {
     reloadT += dt;
-    const finT = WEAPONS[curWeapon].rld - .55;
-    if (reloadT >= finT && reloadT - dt < finT) finishReloadStep();
-    if (reloadT >= WEAPONS[curWeapon].rld) { reloading = false; magMesh.position.set(0, -.15, .02); magMesh.rotation.x = .14; magMesh.visible = true; }
+    if (reloadT >= reloadFill && reloadT - dt < reloadFill) finishReloadStep();
+    if (reloadT >= reloadDur) reloading = false;
   }
-  // 姿态
-  const isRifle = curWeapon === 'rifle';
+  // 姿态:步枪 = 原版腰射 / 开镜 / 换弹三组常量,手枪沿用旧值
   const g = isRifle ? gun : gunPistol;
-  // 视角相机 FOV 54:枪比过去(主相机 75°)大约 1.5 倍,腰射位再凑近一点,像原版那样占住右下角
-  const HIP = isRifle ? { x: .25, y: -.25, z: -.47 } : { x: .21, y: -.23, z: -.44 };
-  const ADSP = isRifle ? { x: 0, y: -.108, z: -.34 } : { x: 0, y: -.078, z: -.3 };
+  const P = isRifle ? PAC_POSE : PISTOL_POSE;
   const t = ss(0, 1, adsT);
-  const bx = lerp(HIP.x, ADSP.x, t);
-  const by = lerp(HIP.y, ADSP.y, t);
-  const bz = lerp(HIP.z, ADSP.z, t);
+  const base = [lerp(P.hip.p[0], P.ads.p[0], t), lerp(P.hip.p[1], P.ads.p[1], t), lerp(P.hip.p[2], P.ads.p[2], t)];
+  const rot = [lerp(P.hip.r[0], P.ads.r[0], t), lerp(P.hip.r[1], P.ads.r[1], t), lerp(P.hip.r[2], P.ads.r[2], t)];
   let swapDip = 0;
   if (switchT >= 0) {
     switchT += dt;
@@ -3646,49 +4616,40 @@ function updateGun(dt) {
   const breath = Math.sin(performance.now() / 1000 * 1.7) * .0032 * (1 - adsT);
   let rx = gunKick * .09 + breath * 2;
   let ry = 0, rz = Math.sin(player.bobT) * bobAmp * .4;
-  let my = 0, mr = .14, mVis = true;
+  let off = [0, 0, 0], add = [0, 0, 0];   // 换弹附加位移 / 旋转
   if (reloading) {
-    const p = reloadT / WEAPONS[curWeapon].rld;
-    const dip = ss(0, .22, p) * (1 - ss(.82, 1, p));
-    rx -= .55 * dip; rz += .3 * dip;
-    // 弹匣动画
-    if (p > .3 && p < .55) { my = -(p - .3) / .25 * .24; }
-    else if (p >= .55 && p < .75) { mVis = false; my = .24; }
-    else if (p >= .75 && p < .95) { my = -(1 - (p - .75) / .2) * .24; }
+    if (isRifle) {
+      // 原版:进 0.3s、出 0.4s 两个平滑窗口下压翻转;空仓再多一段拉机柄的俯仰 + 滚转
+      const out = 1 - ss(0, 1, (reloadT - (reloadDur - .46)) / .4);
+      const w = Math.min(ss(0, 1, reloadT / .3), out);
+      const rack = reloadEmpty ? ss(0, 1, (reloadT - 1.62) / .3) * out : 0;
+      off = PAC_POSE.reload.p.map(v => v * w);
+      add = [PAC_POSE.reload.r[0] * w - .16 * rack, PAC_POSE.reload.r[1] * w, PAC_POSE.reload.r[2] * w + .62 * rack];
+    } else {
+      const dip = ss(0, .22, reloadT / reloadDur) * (1 - ss(.82, 1, reloadT / reloadDur));
+      rx -= .55 * dip; rz += .3 * dip;
+    }
   }
   g.position.set(
-    bx + Math.sin(player.bobT) * bobAmp * .6,
-    by + Math.abs(Math.cos(player.bobT)) * bobAmp + breath + swapDip,
-    bz + gunKick * .05
+    base[0] + Math.sin(player.bobT) * bobAmp * .6 + off[0],
+    base[1] + Math.abs(Math.cos(player.bobT)) * bobAmp + breath + swapDip + off[1],
+    base[2] + gunKick * .05 + off[2]
   );
-  g.rotation.set(rx, ry, rz);
-  if (isRifle) {
-    magMesh.position.set(0, -.15 + my, .02);
-    magMesh.rotation.x = mr;
-    magMesh.visible = mVis;
-    reticleMesh.material.opacity = adsT * .95;
-  } else if (reticleMesh) reticleMesh.material.opacity = 0;
-  // CC0 枪模:ADS 时枪体下沉 + 略缩 + 前推,避让全息瞄具线与近裁剪面
-  // (P90 弹匣舱在膛线上方,不避让会糊住准星;程序化枪模无此属性,自动跳过)
+  g.rotation.set(rot[0] + rx + add[0], rot[1] + ry + add[1], rot[2] + rz + add[2]);
+  // 原版视图模型不挂灯、只吃环境反射:步枪关掉手枪用的补光,只留 pacHemi 暖天光(强度可为 0)
+  viewKey.visible = !isRifle || PAC_LIGHT.key > 0;
+  viewKey.intensity = isRifle ? 1.6 * PAC_LIGHT.key : 1.6;
+  viewHemi.visible = !isRifle;
+  pacHemi.visible = isRifle && PAC_LIGHT.hemi > 0;
+  pacHemi.intensity = PAC_LIGHT.hemi;
+  if (isRifle) updatePacParts(dt);
+  // 手枪 CC0 枪模:ADS 时枪体下沉 + 略缩,避让近裁剪面;双手渐隐
   const jmModel = g.userData.jmModel;
-  if (jmModel) {
-    if (isRifle) {
-      const sink = adsT * .17, pull = adsT * .13, shr = 1 - adsT * .15;
-      jmModel.position.set(.028, .126 - sink, .012 - pull);
-      jmModel.scale.setScalar(.05 * shr);
-      // 能量弹匣下挂枪身下方(原顶部安装位在 ADS 会挡准星线),跟随枪体沉浮
-      if (magAnchor) {
-        magAnchor.position.set(0, -.044 - sink, .011 - pull);
-        magAnchor.scale.setScalar(.72 * shr);
-      }
-    } else {
-      jmModel.position.set(.184 - adsT * .064, -.01 - adsT * .17, -.058);
-      jmModel.scale.setScalar(.042 * (1 - adsT * .15));
-    }
-    // ADS 双手/肩托渐隐:开镜尽量展示枪械本体,腰射恢复
-    const handMeshes = isRifle ? [handR, foreR, handL, foreL, stockMesh, buttPadMesh] : [handPistol, forePistol];
+  if (jmModel && !isRifle) {
+    jmModel.position.set(.184 - adsT * .064, -.01 - adsT * .17, -.058);
+    jmModel.scale.setScalar(.042 * (1 - adsT * .15));
     const handOp = Math.max(0, 1 - adsT * 1.2);
-    for (const hm of handMeshes) {
+    for (const hm of [handPistol, forePistol]) {
       if (!hm) continue;
       hm.visible = handOp > .02;
       hm.material.transparent = true;
@@ -3699,7 +4660,7 @@ function updateGun(dt) {
   const xh = 7 + spreadVis * 240;
   crossEl.style.setProperty('--xh', xh.toFixed(1) + 'px');
   crossEl.style.opacity = (1 - adsT).toFixed(2);
-  reticleEl.style.opacity = adsT.toFixed(2);
+  reticleEl.style.opacity = '0';   // 开镜只靠镜片里的红点(原版做法),DOM 准星环不再叠加
 }
 
 /* ============================================================
@@ -3775,7 +4736,6 @@ function showHitmark(kill) {
 /* HUD 更新 */
 const crossEl = $('jm-cross'), reticleEl = $('jm-reticle');
 function updateAmmoHUD() {
-  drawAmmoPanel(game.mag);
   const W = WEAPONS[curWeapon];
   $('jm-ammo-name').textContent = W.name;
   const magEl = $('jm-ammo-mag');
@@ -4574,6 +5534,7 @@ function bindInput() {
 }
 let lockEverWorked = false; // 本次会话指针锁定是否成功过(ESC 冷却期内的重锁失败不该永久降级)
 function lockPointer() {
+  if (noLockMode) return; // 本环境从未锁定成功、已降级:不再重复请求(按住右键拖动转视角)
   try {
     const p = renderer.domElement.requestPointerLock();
     if (p && p.catch) p.catch(() => {
@@ -4641,6 +5602,7 @@ function resetGame() {
   firing = false; adsHold = false; adsT = 0; touchAds = false; touchFire = false; touchUse = false; touchCrouch = false;
   recoilPitch = 0; recoilHeat = 0; gunKick = 0; spreadVis = .012;
   reloading = false; reloadT = 0; dryPlayed = false; autoReloadT = -1;
+  boltLocked = false; flashT = 0; fingerT = 0;
   curWeapon = 'rifle'; prevFiring = false; switchT = -1;
   WEAPONS.rifle.mag = 30; WEAPONS.rifle.reserve = 60;
   WEAPONS.pistol.mag = 12; WEAPONS.pistol.reserve = 12;
@@ -4944,8 +5906,32 @@ function loop(t) {
   renderFrame();
 }
 
+/* 预热视角模型:先把两把枪的材质着色器编好(枪的补光随当前武器切换——步枪不挂灯 / 手枪挂 viewKey + viewHemi,
+   两种灯光组合各有一份程序),再用完整的后期链真实地渲一帧,把后期各遍的首帧工作也一并做掉。
+   枪要到点击开始后才第一次显示,不预热的话开局头几帧每帧要卡 1 秒上下 */
+function warmViewModels() {
+  if (!viewCam) return;
+  const compile = (root, lightsOn) => {
+    viewKey.visible = viewHemi.visible = lightsOn;
+    pacHemi.visible = false;
+    try { renderer.compile(root, viewCam, scene); } catch (e) { console.warn('[jimao] 视角模型着色器预热失败(不影响游戏)', e); }
+  };
+  compile(gun, false);
+  if (gunPistol) compile(gunPistol, true);
+  // 完整渲一帧(菜单状态下枪是隐藏的,临时显示)
+  const vis = [gun.visible, gunPistol ? gunPistol.visible : false];
+  const menuShot = phase.cur === 'menu';
+  gun.visible = curWeapon === 'rifle';
+  if (gunPistol) gunPistol.visible = curWeapon === 'pistol';
+  syncViewModel();
+  viewKey.visible = viewHemi.visible = curWeapon !== 'rifle';
+  try { renderFrame(); } catch (e) { console.warn('[jimao] 视角模型预热渲染失败(不影响游戏)', e); }
+  if (menuShot) { gun.visible = vis[0]; if (gunPistol) gunPistol.visible = vis[1]; }
+}
 async function boot() {
   try {
+    // 直接挂到 body:博客内容容器若带 transform/filter,fixed 会退化为相对定位(舞台被侧栏推歪)
+    if (stage.parentElement && stage.parentElement !== document.body) document.body.appendChild(stage);
     // 主题祖先若带 transform/filter,position:fixed 会退化为相对定位 → 逐个清除
     let anc = stage.parentElement;
     while (anc && anc !== document.body) {
@@ -5017,8 +6003,9 @@ async function boot() {
     buildRelays(); buildBeacon(); setLoading(76, '正在部署三处中继');
     buildEnemies(); setLoading(84, '正在安排巡逻兵摸鱼');
     buildGun(); buildPistol(); buildEffects(); buildDecals(); buildRain(); setLoading(92, '正在给弹匣压入子弹');
-    loadGunModels(); // 异步融合 CC0 枪模;失败或未加载完成时程序化枪模兜底
+    loadGunModels(); // 异步融合 CC0 手枪模;失败或未加载完成时程序化枪模兜底
     buildCompass(); buildNav(); buildDamageArcs(); buildAmmoPips(); buildWarn(); bindUI(); bindInput(); applyQuality(); bakeMap(); setLoading(98, '正在校准全息瞄具');
+    warmViewModels(); // 枪要到点击开始后才第一次显示,趁 loading 把它的着色器先编好,免得开局头几帧卡顿
     setLoading(100, '行动准备完毕');
     const wait = Math.max(0, 1400 - (performance.now() - t0));
     await new Promise(r => setTimeout(r, wait + 30));
@@ -5047,6 +6034,23 @@ boot().catch(err => {
 window.__jm = {
   game, player, enemies, relays, supplies, keys, shoot, startReload, settings, EXTRACT, decals,
   gun: () => gun, pistol: () => gunPistol,
+  // PAC-9 调参 / 自检:环境反射强度、补光倍率、雨水湿度、部件状态
+  pac(o = {}) {
+    if (o.env !== undefined) {
+      pacEnv = o.env;
+      for (const m of PAC_MATS) m.envMapIntensity = (m.name === 'pac9_glove' ? .6 : 1) * pacEnv;
+    }
+    if (o.key !== undefined) PAC_LIGHT.key = o.key;
+    if (o.hemi !== undefined) PAC_LIGHT.hemi = o.hemi;
+    if (o.flashInt !== undefined) PAC_FLASH.uInt = o.flashInt;
+    if (o.flashHeat !== undefined) PAC_FLASH.uHeat = o.flashHeat;
+    if (o.wet !== undefined) SLGUN.wet.value = clamp(o.wet, 0, 1);
+    return flashGroup ? {
+      env: pacEnv, key: PAC_LIGHT.key, hemi: PAC_LIGHT.hemi, flashInt: PAC_FLASH.uInt, wet: SLGUN.wet.value, tris: SLGUN.tris, mats: PAC_MATS.map(m => m.type + ':' + m.envMapIntensity.toFixed(2)),
+      boltZ: +boltMesh.position.z.toFixed(4), boltLocked, mag: magGroup.position.toArray().map(v => +v.toFixed(3)), rounds: roundMesh.visible,
+      flash: flashGroup && flashGroup.visible ? +flashGlow.material.opacity.toFixed(2) : 0, gunPos: gun.position.toArray().map(v => +v.toFixed(3)),
+    } : null;
+  },
   // Saltline 融合增件:波次/新敌人/方向弧/评级/天空
   waveState, triggerWave, resetWaves,
   sky: () => skyMat, thunder, grade: () => gradePass, godRay: () => godRayPass,
@@ -5055,6 +6059,8 @@ window.__jm = {
   spawnGull: (x, z) => { const e = new GullEnemy({ x, z }, enemies.length); enemies.push(e); waveSpawnTotal++; return e; },
   showWarn, showDamageArc, rating: () => ratingFor(),
   setADS(on) { adsHold = !!on; },
+  // 自动化测试用:免指针锁定直接开局(嵌入式浏览器里 requestPointerLock 不稳定)
+  noLock() { noLockMode = true; }, startGame,
   tick(dt = .016) { update(dt); updateReflector(); renderFrame(); },
   probe(nx, ny) {
     const r2 = new THREE.Raycaster();

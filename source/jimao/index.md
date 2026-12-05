@@ -7,7 +7,7 @@ comment: false
 description: 浏览器第一人称射击——雨没停,天没亮。五分钟内切断堆场、仓库、码头三处中继,登船撤离
 ---
 
-<link rel="stylesheet" href="/css/jimao.css?v=20261205a">
+<link rel="stylesheet" href="/css/jimao.css?v=20261205b">
 
 <div class="jimao-wrap">
 
@@ -154,4 +154,4 @@ description: 浏览器第一人称射击——雨没停,天没亮。五分钟内
 
 </div>
 
-<script type="module" src="/js/jimao.js?v=20261205r"></script>
+<script type="module" src="/js/jimao.js?v=20261205z7"></script>
