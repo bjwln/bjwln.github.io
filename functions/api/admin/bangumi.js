@@ -76,7 +76,7 @@ export async function onRequestPost(context) {
     return json({ ok: true });
   }
 
-  // 一键追平:把「看到」直接设为「更新至」
+  // 一键追平:把「看完」直接设为「更新至」
   if (action === 'item.catchup') {
     const id = Number(body.id);
     if (!id) return json({ error: 'missing id' }, 400);

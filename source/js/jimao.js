@@ -45,7 +45,7 @@ const saveSettings = () => localStorage.setItem('jm-settings', JSON.stringify(se
    ============================================================ */
 const AudioFX = (() => {
   let ctx = null, master = null, noiseBuf = null;
-  let ambNodes = null;
+  let ambNodes = null, ambIndoor = false;
   function init() {
     if (ctx) return;
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -172,10 +172,18 @@ const AudioFX = (() => {
       };
       ambNodes = [mk(260, 'lowpass', .05), mk(1500, 'highpass', .075)];
     },
+    setIndoor(on) {
+      if (!ambNodes || ambIndoor === on) return;
+      ambIndoor = on;
+      try { // 屋檐下:雨的沙沙声压低,低频轰鸣略抬
+        ambNodes[1].g.gain.linearRampToValueAtTime(on ? .026 : .075, ctx.currentTime + .7);
+        ambNodes[0].g.gain.linearRampToValueAtTime(on ? .072 : .05, ctx.currentTime + .7);
+      } catch (e) { }
+    },
     ambStop() {
       if (!ambNodes) return;
       ambNodes.forEach(n => { try { n.g.gain.linearRampToValueAtTime(0, ctx.currentTime + .4); n.src.stop(ctx.currentTime + .5); } catch (e) { } });
-      ambNodes = null;
+      ambNodes = null; ambIndoor = false;
     },
   };
 })();
@@ -358,7 +366,7 @@ void main(){
 };
 
 const scene = new THREE.Scene();
-const FOG_COLOR = 0x8a857c; // Saltline 式暖灰浓雾(远景融化,前景深黑)
+const FOG_COLOR = 0xacb4bc; // Saltline 式冷灰蓝浓雾(原版 .42,.47,.52:远景融进亮天,前景靠压暗保住)
 scene.fog = new THREE.FogExp2(FOG_COLOR, 0.0105);
 const camera = new THREE.PerspectiveCamera(75, 1, 0.05, 800);
 camera.rotation.order = 'YXZ';
@@ -390,7 +398,7 @@ vec3 horizonColor(vec3 d){
   float ts = skyToSun(d);
   vec3 c = mix(uHorAway, uHorAway * 1.25 + vec3(0.05, 0.03, 0.02), smoothstep(0.2, 0.75, ts));
   c = mix(c, uHor * vec3(1.9, 1.55, 1.2), pow(ts, 6.0));
-  c = mix(c, vec3(1.0, 0.60, 0.24) * 3.4, pow(ts, 34.0));
+  c = mix(c, vec3(1.0, 0.80, 0.56) * 2.8, pow(ts, 34.0));
   return c;
 }
 void main(){
@@ -402,9 +410,9 @@ void main(){
 
   // ---- 云层后面的晴空 ----
   vec3 hc = horizonColor(d);
-  vec3 midC = mix(vec3(0.15, 0.24, 0.36), vec3(0.72, 0.50, 0.34), pow(ts, 3.0));
+  vec3 midC = mix(vec3(0.19, 0.26, 0.35), vec3(0.80, 0.64, 0.48), pow(ts, 3.0));
   vec3 clearC = mix(hc, midC, smoothstep(0.0, 0.17, h));
-  clearC = mix(clearC, vec3(0.085, 0.145, 0.24), smoothstep(0.10, 0.5, h));
+  clearC = mix(clearC, vec3(0.095, 0.135, 0.195), smoothstep(0.10, 0.5, h));
   // 环绕太阳的 Mie 光晕(四级;系数较原作收敛,弥补无后期 ACES 压制)
   clearC += uSunCol * vec3(1.0, 0.86, 0.68) * (pow(s, 8.0) * 0.14 + pow(s, 64.0) * 0.55 + pow(s, 600.0) * 1.5 + pow(s, 6000.0) * 8.0);
 
@@ -436,12 +444,12 @@ void main(){
   float densS = fbm5(qq + sd * 0.22);
   float relief = clamp((dens - densS) * 4.5 + 0.5, 0.0, 1.0);
   float thick = smoothstep(0.40, 0.72, body);
-  vec3 cool = mix(vec3(0.155, 0.195, 0.255), vec3(0.030, 0.042, 0.064), thick);
+  vec3 cool = mix(vec3(0.21, 0.25, 0.30), vec3(0.048, 0.060, 0.082), thick);
   cool *= 0.55 + 0.9 * relief * relief;
   cool += vec3(0.07, 0.10, 0.15) * pow(1.0 - thick, 3.0);
   // 缺口方向掠过云底的暖光:越近太阳、越近云盖边缘越强
   float nearSun = pow(ts, 5.0) * exp(-max(h - edge, 0.0) * 4.5) * 0.9 + pow(s, 7.0) * 0.9;
-  vec3 warm = (uHor * vec3(1.30, 0.66, 0.40)) * nearSun * (0.05 + 2.2 * relief * relief * relief) * 1.15;
+  vec3 warm = (uHor * vec3(1.18, 0.92, 0.70)) * nearSun * (0.05 + 1.7 * relief * relief * relief) * 1.0;
   // 缺口边缘云变薄处的燃烧边
   float rim = cov * (1.0 - cov) * 4.0;
   warm += uSunCol * rim * pow(ts, 4.0) * (0.5 + 1.6 * pow(s, 6.0)) * (1.0 - 0.85 * hole);
@@ -499,9 +507,10 @@ let skyMat = null;
       uFlashDir: { value: new THREE.Vector3(1, .5, 0).normalize() },
       tNoise: { value: makeSkyNoiseTex() },
       uSunDir: { value: sunDir.clone() },
-      uHor: { value: new THREE.Vector3(0.50, 0.29, 0.15) },   // Saltline 暮色地平线(含眼适应等效压暗)
-      uHorAway: { value: new THREE.Vector3(0.084, 0.116, 0.158) },
-      uSunCol: { value: new THREE.Vector3(0.64, 0.46, 0.27) },
+      // Saltline en 调色板方向:地平线暖白很亮,背阳侧灰蓝,天顶青灰;比原值略收,配 1.1 基准曝光
+      uHor: { value: new THREE.Vector3(0.64, 0.47, 0.30) },
+      uHorAway: { value: new THREE.Vector3(0.20, 0.25, 0.31) },
+      uSunCol: { value: new THREE.Vector3(0.72, 0.56, 0.38) },
     },
     vertexShader: SKY_VERT,
     fragmentShader: SKY_FRAG,
@@ -518,7 +527,20 @@ const volRay = new THREE.Raycaster();
 volRay.camera = camera;
 const _sunNdc = new THREE.Vector3();
 /* 眼适应:64×36 测光 RT,每 30 帧 log 平均,tau 1.5s 平滑(Saltline adapt 的简化版) */
-let adaptRT = null, adaptBuf = null, adaptFrame = 0, adaptExp = 1.1, adaptK = 0;
+const gl = renderer.getContext();
+/* 眼睛适应(盐线 slExposure 同形):曝光 = 1.1 × clamp((KEY / 场景亮度)^0.85, MIN, MAX)。
+   KEY 取典型室外画面的测光值,让室外维持调色时校准的 1.1;进屋/暗巷最多提到 1.7,直视天空最低 0.7 */
+const ADAPT_KEY = .095, ADAPT_MIN = .7, ADAPT_MAX = 1.7;
+let adaptRT = null, adaptBuf = null, adaptFrame = 0, adaptExp = 1.1, adaptTarget = 1.1, adaptInit = false, adaptLast = null;
+function meterStats(buf) { // 64×36 RGBA 浮点测光缓冲的分布诊断(行序自下而上)
+  const lum = new Float32Array(64 * 36);
+  for (let i = 0; i < lum.length; i++) lum[i] = .2126 * buf[i * 4] + .7152 * buf[i * 4 + 1] + .0722 * buf[i * 4 + 2];
+  const sorted = Array.from(lum).sort((a, b) => a - b);
+  const geo = (x0, y0, w, h) => { let s = 0; for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) s += Math.log(Math.max(lum[y * 64 + x], 1e-4)); return Math.exp(s / (w * h)); };
+  const grid = [];
+  for (let by = 3; by >= 0; by--) { const row = []; for (let bx = 0; bx < 4; bx++) row.push(+geo(bx * 16, by * 9, 16, 9).toFixed(3)); grid.push(row); } // 按屏幕顺序:第一行是画面顶部
+  return { min: +sorted[0].toFixed(4), p50: +sorted[sorted.length >> 1].toFixed(3), p90: +sorted[Math.floor(sorted.length * .9)].toFixed(2), max: +sorted[sorted.length - 1].toFixed(1), grid };
+}
 
 function bakeSkyEnvironment() {
   try {
@@ -534,10 +556,11 @@ function bakeSkyEnvironment() {
   }
 }
 
-/* 灯光 */
-const hemi = new THREE.HemisphereLight(0x54648c, 0x2c251c, 1.5);
+/* 灯光:靠天光(PMREM 环境)填暗面,太阳只管轮廓与高光——原版只有一个平行光 + 环境 */
+const HEMI_BASE = 0.75, SUN_BASE = 2.6;
+const hemi = new THREE.HemisphereLight(0x5c7298, 0x2c251c, HEMI_BASE);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xffab68, 1.25);
+const sun = new THREE.DirectionalLight(0xffc79a, SUN_BASE);
 sun.position.copy(sunDir).multiplyScalar(160);
 sun.castShadow = true;
 sun.shadow.camera.left = -130; sun.shadow.camera.right = 130;
@@ -550,13 +573,6 @@ scene.add(sun); scene.add(sun.target);
 
 /* Saltline thunder:30-60s 随机片状闪电,0.9s 双正弦衰减包络,雷声延迟到达 */
 const thunder = { next: rand(12, 30), t: 99, power: 0, dir: new THREE.Vector3(1, .5, 0).normalize() };
-let flashEl = null;
-function buildFlash() {
-  if (flashEl) return;
-  flashEl = document.createElement('div');
-  flashEl.className = 'jm-flash';
-  $('jm-hud').appendChild(flashEl);
-}
 function updateSky(dt) {
   if (!skyMat) return;
   skyMat.uniforms.uTime.value = nowSec;
@@ -576,12 +592,11 @@ function updateSky(dt) {
   const f = Math.max(0, v);
   skyMat.uniforms.uFlash.value = f;
   skyMat.uniforms.uFlashDir.value.copy(thunder.dir);
-  // 无后期管线的等价白闪:环境/太阳光瞬时抬升 + HUD 白幕
+  // 盐线原作里雷电只让云闪:不全屏加白、不抬太阳(它的调色 uFlash 是演示用的受击闪白,正式对局恒为 0)。
+  // 这里仅给半球光一点冷色抬升,让闪电映得到地面和墙面。
   // (基础强度 1.5:太阳 2.4 时贴地平线视角看大平面会出现 Vis 掠射爆炸,路面烧金)
-  hemi.intensity = 1.5 + f * 5;
-  sun.intensity = 1.25 + f * 3;
-  // 合成 pass 里也吃 uFlash(×2.5),DOM 白幕只做辅助(Saltline 闪光不打到 HUD)
-  if (flashEl) flashEl.style.opacity = (f * .18).toFixed(3);
+  hemi.intensity = HEMI_BASE + f * 1.4;
+  sun.intensity = SUN_BASE;
 }
 
 /* 程序化光斑纹理(枪口焰/敌人标记等仍用) */
@@ -608,52 +623,373 @@ function canvasTex(w, h, draw, repeat) {
   if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat[0], repeat[1]); }
   return t;
 }
-/* 集装箱波纹板(灰度,实例颜色染色;带品牌 stencil 印刷) */
-function texContainer() {
-  return canvasTex(256, 256, (g, w, h) => {
-    g.fillStyle = '#e0e0e0'; g.fillRect(0, 0, w, h);
-    for (let x = 0; x < w; x += 16) {
-      g.fillStyle = 'rgba(0,0,0,.15)'; g.fillRect(x, 0, 6, h);
-      g.fillStyle = 'rgba(255,255,255,.10)'; g.fillRect(x + 9, 0, 3, h);
-    }
-    g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(0, 0, w, 10); g.fillRect(0, h - 14, w, 14);
-    g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(0, h / 2 - 3, w, 6);
-    // 门缝竖线
-    g.fillStyle = 'rgba(0,0,0,.22)'; g.fillRect(3, 26, 3, h - 52); g.fillRect(w - 7, 26, 3, h - 52);
-    // stencil 印刷:中文品牌大字 + 航线名 + 箱号(染色后呈深色,各色箱体通用)
-    g.fillStyle = 'rgba(0,0,0,.5)';
-    g.font = '900 46px "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif';
-    g.textAlign = 'left'; g.textBaseline = 'middle';
-    g.fillText('几猫航运', 16, 148);
-    g.font = '700 17px "Arial Narrow", Impact, sans-serif';
-    g.fillText('JIMAO SHIPPING LINE', 16, 184);
-    g.textAlign = 'right';
-    g.font = '600 15px Consolas, monospace';
-    g.fillStyle = 'rgba(0,0,0,.44)';
-    g.fillText('JMAU ' + (300000 + Math.floor(Math.random() * 999999)), w - 14, h - 28);
-    // 掉漆磨损
-    for (let i = 0; i < 46; i++) {
-      g.fillStyle = `rgba(22,18,14,${rand(.04, .14)})`;
-      g.beginPath(); g.ellipse(rand(0, w), rand(0, h), rand(6, 30), rand(4, 16), rand(0, 3), 0, 7); g.fill();
-    }
-    for (let i = 0; i < 6; i++) { g.fillStyle = 'rgba(255,255,255,.14)'; g.fillRect(rand(0, w - 40), rand(20, h - 40), rand(18, 42), 3); }
+/* ============================================================
+   Saltline 表面系统移植(SL_FX)
+   按米投影的盒式 UV + ORM 贴图(R=AO G=粗糙度 B=金属度)
+   + 雨湿(朝上面最强、竖面流痕、背面无)/ 雨珠 / 宏观色差与污渍。
+   tint 模式 1:反照率贴图是 premultiplied 叠加层(rgb=自身色×覆盖度,alpha=底色权重),
+   最终色 = 叠加层 + 实例颜色 × alpha —— 喷涂字与锈斑写进贴图,底色由实例颜色给。
+   ============================================================ */
+/* 平铺白噪声(RGBA),给着色器内的 fbm 采样用 */
+let slNoise = null;
+function getSlNoise() {
+  if (slNoise) return slNoise;
+  const N = 128, d = new Uint8Array(N * N * 4);
+  let st = 20261130 | 0;
+  for (let i = 0; i < N * N; i++) {
+    for (let c = 0; c < 3; c++) { st ^= st << 13; st ^= st >>> 17; st ^= st << 5; d[i * 4 + c] = st & 255; }
+    d[i * 4 + 3] = 255;
+  }
+  const t = new THREE.DataTexture(d, N, N);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  slNoise = t; return t;
+}
+/* CPU 值噪声(只在烘焙贴图时用) */
+const slPerm = new Uint8Array(512);
+{
+  let st = 1337;
+  for (let i = 0; i < 256; i++) slPerm[i] = i;
+  for (let i = 255; i > 0; i--) { st = (st * 16807) % 2147483647; const j = st % (i + 1); const t = slPerm[i]; slPerm[i] = slPerm[j]; slPerm[j] = t; }
+  for (let i = 0; i < 256; i++) slPerm[i + 256] = slPerm[i];
+}
+function vn2(x, y) {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const h = (a, b) => slPerm[(slPerm[a & 255] + (b & 255)) & 511] / 255;
+  const a = h(xi, yi), b = h(xi + 1, yi), c = h(xi, yi + 1), dd = h(xi + 1, yi + 1);
+  return (a + (b - a) * u) * (1 - v) + (c + (dd - c) * u) * v;
+}
+function fbm2(x, y, oct) {
+  let s = 0, a = .5, n = 0;
+  for (let i = 0; i < oct; i++) { s += a * vn2(x, y); n += a; x = x * 2.03 + 17.1; y = y * 2.01 + 9.7; a *= .5; }
+  return s / n;
+}
+
+const SL_WET_PAINT = [.05, .74, .65, .7];   // 原版 hull_paint(.05,.62,.65,.7):粗糙度倍率收到 .74——我的天光更亮,箱顶别成镜子
+const SL_MACRO_STD = [.22, .12, .35, .35];  // 原版 o1:色差 / 粗糙度起伏 / 尺度 / 污渍量
+
+const SL_VERT_BODY = /* glsl */`
+{
+  vec3 slScale = vec3(1.0);
+  #ifdef USE_INSTANCING
+    slScale = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+  #endif
+  vec4 slWP = vec4(transformed, 1.0);
+  vec3 slN = objectNormal;
+  #ifdef USE_INSTANCING
+    slWP = instanceMatrix * slWP;
+    slN = mat3(instanceMatrix) * slN;
+  #endif
+  vSlPos = (modelMatrix * slWP).xyz;
+  vSlWN = normalize(mat3(modelMatrix) * slN);
+  vec3 slAn = abs(objectNormal);
+  vec3 sp = transformed * slScale;
+  if (slAn.x > 0.5) vSlUv = vec2(objectNormal.x > 0.0 ? sp.z : -sp.z, sp.y);
+  else if (slAn.y > 0.5) vSlUv = sp.xz;
+  else vSlUv = vec2(objectNormal.z > 0.0 ? sp.x : -sp.x, sp.y);
+  vSlUv = (vSlUv + uSlUvOff) / uSlTile;
+}`;
+const SL_FRAG_HEAD = /* glsl */`
+uniform float uSlWet;
+uniform float uSlAo;
+uniform vec4 uSlRoof;
+uniform vec4 uSlWetP;
+uniform vec4 uSlMacro;
+varying vec3 vSlPos;
+varying vec2 vSlUv;
+varying vec3 vSlWN;
+vec4 slORM;
+vec4 slSampled = vec4(1.0);
+vec2 slUv;
+float slWetK;
+float slUp;
+float slMac;
+float slMac2;
+float slBead;
+float slH(vec3 p) { p = fract(p * 0.3183099 + vec3(0.71, 0.113, 0.419)); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float slN3(vec3 x) {
+  vec3 p = floor(x);
+  vec3 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(slH(p), slH(p + vec3(1.0, 0.0, 0.0)), f.x), mix(slH(p + vec3(0.0, 1.0, 0.0)), slH(p + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+             mix(mix(slH(p + vec3(0.0, 0.0, 1.0)), slH(p + vec3(1.0, 0.0, 1.0)), f.x), mix(slH(p + vec3(0.0, 1.0, 1.0)), slH(p + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z);
+}
+float slLow;
+/* SL_FX:雨湿量(朝上面最强 / 竖面流痕 / 背面与屋顶下无)、近地返潮带、雨珠、宏观色差与污渍 */
+void slFxCalc() {
+  vec3 slWN = normalize(vSlWN);
+  slUp = smoothstep(0.15, 0.85, slWN.y);
+  float slExpo = smoothstep(-0.4, -0.05, slWN.y);
+  float slSc = vSlPos.x + vSlPos.z;
+  float slStreak = slN3(vec3(slSc * 9.0, vSlPos.y * 0.55, slSc * 0.7 + 3.0)) * slN3(vec3(slSc * 29.0, vSlPos.y * 1.1, 7.0));
+  slStreak = smoothstep(0.12, 0.42, slStreak) * smoothstep(0.3, 0.7, slN3(vec3(slSc * 1.1, vSlPos.y * 0.25, 1.7)));
+  slMac = slN3(vSlPos * uSlMacro.z);
+  slMac2 = slN3(vSlPos * uSlMacro.z * 3.7 + 11.3);
+  float slIn = smoothstep(-1.0, 0.6, vSlPos.x - uSlRoof.x) * smoothstep(-1.0, 0.6, uSlRoof.z - vSlPos.x)
+             * smoothstep(-1.0, 0.6, vSlPos.z - uSlRoof.y) * smoothstep(-1.0, 0.6, uSlRoof.w - vSlPos.z);
+  float slW = uSlWet * slExpo * (1.0 - slIn);
+  slWetK = slW * mix(uSlWetP.z * (0.55 + 0.9 * slStreak), 0.75 + 0.5 * slMac, slUp);
+  slLow = smoothstep(0.5, 0.0, vSlPos.y) * (1.0 - slUp) * slExpo * (1.0 - slIn);
+  slWetK += slW * slLow * 0.6;
+  float slBf = clamp(1.0 - length(fwidth(vSlPos)) * 120.0, 0.0, 1.0);
+  float slB = slN3(vSlPos * 170.0) * 0.6 + slN3(vSlPos * 410.0 + 5.0) * 0.4;
+  slBead = smoothstep(0.6, 0.68, slB) * uSlWetP.w * slW * slBf * (0.4 + 0.6 * slUp + 0.5 * slStreak);
+}
+void slFxTint(inout vec3 alb, float ormR) {
+  alb *= 1.0 + uSlMacro.x * (slMac * 0.65 + slMac2 * 0.35 - 0.5) * 2.0;
+  float slGr = smoothstep(0.5, 0.85, slMac * 0.6 + slMac2 * 0.4 + (1.0 - ormR) * 0.3) * uSlMacro.w;
+  alb *= 1.0 - slGr * 0.35;
+  alb *= 1.0 - slLow * min(uSlMacro.w, 0.5) * 0.45;
+}
+void slRoughFx(inout float roughnessFactor) {
+  roughnessFactor += uSlMacro.y * ((slMac2 - 0.5) * 1.4 + (slMac - 0.5) * 0.8);
+  roughnessFactor = mix(roughnessFactor, roughnessFactor * uSlWetP.y, slWetK);
+  roughnessFactor = mix(roughnessFactor, 0.05, slBead);
+  roughnessFactor = clamp(roughnessFactor, 0.045, 1.0);
+}`;
+const SL_ROUGH = /* glsl */`
+float roughnessFactor = roughness * slORM.g;
+#ifdef SL_FX
+  roughnessFactor += uSlMacro.y * ((slMac2 - 0.5) * 1.4 + (slMac - 0.5) * 0.8);
+  roughnessFactor = mix(roughnessFactor, roughnessFactor * uSlWetP.y, slWetK);
+  roughnessFactor = mix(roughnessFactor, 0.05, slBead);
+#endif
+roughnessFactor = clamp(roughnessFactor, 0.045, 1.0);`;
+/* 贴图采样 + 表面效果。屋顶范围内不淋雨 */
+const SL_MAP = /* glsl */`
+slUv = vSlUv;
+#ifdef USE_MAP
+  vec4 sampledDiffuseColor = texture2D(map, slUv);
+#else
+  vec4 sampledDiffuseColor = vec4(1.0);
+#endif
+#ifdef USE_ROUGHNESSMAP
+  slORM = texture2D(roughnessMap, slUv);
+#endif
+slWetK = 0.0; slUp = 0.0; slMac = 0.5; slMac2 = 0.5; slBead = 0.0;
+#ifdef SL_FX
+  slFxCalc();
+  slFxTint(sampledDiffuseColor.rgb, slORM.r);
+#endif
+slSampled = sampledDiffuseColor;`;
+/* 合成放在 <color_fragment>(实例颜色相乘)之后:否则白色喷涂层会被实例底色再乘一遍 */
+const SL_COMPOSE = /* glsl */`
+#if SL_TINT == 1
+  diffuseColor.rgb = slSampled.rgb + diffuseColor.rgb * slSampled.a;
+#else
+  diffuseColor.rgb *= slSampled.rgb;
+#endif
+#ifdef SL_FX
+  diffuseColor.rgb *= 1.0 - uSlWetP.x * slWetK;
+#endif`;
+const SL_METAL = /* glsl */`
+float metalnessFactor = metalness * slORM.b;`;
+const SL_NORMAL = /* glsl */`
+#ifdef USE_NORMALMAP_TANGENTSPACE
+  vec3 slMapN = texture2D(normalMap, slUv).xyz * 2.0 - 1.0;
+  #ifdef SL_FX
+    slMapN.xy *= normalScale * (1.0 - 0.45 * slWetK * slUp);
+  #else
+    slMapN.xy *= normalScale;
+  #endif
+  normal = normalize(tbn * slMapN);
+#endif`;
+const SL_AO = /* glsl */`
+float ambientOcclusion = (slORM.r - 1.0) * uSlAo + 1.0;
+reflectedLight.indirectDiffuse *= ambientOcclusion;
+#if defined( USE_ENVMAP ) && defined( STANDARD )
+  float slDotNV = saturate(dot(geometry.normal, geometry.viewDir));
+  reflectedLight.indirectSpecular *= computeSpecularOcclusion(slDotNV, ambientOcclusion, material.roughness);
+#endif`;
+
+let slShared = null;
+function slUniforms() {
+  if (!slShared) slShared = { uSlWet: { value: 1 }, uSlRoof: { value: new THREE.Vector4(ROOF.x0, ROOF.z0, ROOF.x1, ROOF.z1) } };
+  return slShared;
+}
+/* opts: { color, map, orm, normalMap, bump, tile, rough, metal, tint, wet:[暗化,粗糙度倍率,竖面,雨珠], macro:[色差,粗糙度起伏,尺度,污渍] } */
+function slSurface(o) {
+  const m = new THREE.MeshStandardMaterial({
+    color: o.color === undefined ? 0xffffff : o.color,
+    map: o.map || null, normalMap: o.normalMap || null,
+    roughnessMap: o.orm || null, metalnessMap: o.orm || null,
+    roughness: o.rough === undefined ? 1 : o.rough, metalness: o.metal === undefined ? 1 : o.metal,
+    normalScale: new THREE.Vector2(o.bump === undefined ? 1 : o.bump, o.bump === undefined ? 1 : o.bump),
+    envMapIntensity: o.env === undefined ? 1 : o.env,
   });
+  m.defines = { SL_TINT: o.tint || 0 };
+  if (o.wet) m.defines.SL_FX = '';
+  const d = {
+    tile: new THREE.Vector2().fromArray(Array.isArray(o.tile) ? o.tile : [o.tile || 2, o.tile || 2]),
+    wetP: new THREE.Vector4().fromArray(o.wet || [0, 1, 0, 0]),
+    macro: new THREE.Vector4().fromArray(o.macro || [0, 0, 3, 0]),
+  };
+  m.userData.sl = d;
+  m.onBeforeCompile = shader => {
+    const u = slUniforms();
+    shader.uniforms.uSlTile = { value: d.tile };
+    shader.uniforms.uSlUvOff = { value: new THREE.Vector2().fromArray(o.uvOff || [0, 0]) };
+    shader.uniforms.uSlWet = u.uSlWet;
+    shader.uniforms.uSlRoof = u.uSlRoof;
+    shader.uniforms.uSlAo = { value: m.aoMapIntensity };
+    shader.uniforms.uSlWetP = { value: d.wetP };
+    shader.uniforms.uSlMacro = { value: d.macro };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform vec2 uSlTile;   // 每轴多少米一个贴图平铺\nuniform vec2 uSlUvOff;\nvarying vec3 vSlPos;\nvarying vec2 vSlUv;\nvarying vec3 vSlWN;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\n' + SL_VERT_BODY);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\n' + SL_FRAG_HEAD)
+      .replace('#include <map_fragment>', SL_MAP)
+      .replace('#include <color_fragment>', '#include <color_fragment>\n' + SL_COMPOSE)
+      .replace('#include <roughnessmap_fragment>', SL_ROUGH)
+      .replace('#include <metalnessmap_fragment>', SL_METAL)
+      .replace('#include <normal_fragment_maps>', SL_NORMAL)
+      .replace('#include <aomap_fragment>', SL_AO);
+  };
+  m.customProgramCacheKey = () => 'sl' + (o.tint || 0) + (o.wet ? 'f' : '');
+  return m;
 }
-function texAsphalt() {
-  return canvasTex(256, 256, (g, w, h) => {
-    g.fillStyle = '#17191d'; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 2600; i++) {
-      g.fillStyle = Math.random() < .5 ? 'rgba(255,255,255,.035)' : 'rgba(0,0,0,.28)';
-      g.fillRect(rand(0, w), rand(0, h), rand(1, 2.6), rand(1, 2.6));
-    }
-    g.strokeStyle = 'rgba(0,0,0,.3)';
-    for (let i = 0; i < 5; i++) {
-      g.beginPath(); let x = rand(0, w), y = rand(0, h); g.moveTo(x, y);
-      for (let k = 0; k < 4; k++) { x += rand(-30, 30); y += rand(-30, 30); g.lineTo(x, y); }
-      g.stroke();
-    }
-  }, [24, 18]);
+const SL_VERT_POS = /* glsl */`
+{
+  vec4 slWP = vec4(transformed, 1.0);
+  vec3 slN = objectNormal;
+  #ifdef USE_INSTANCING
+    slWP = instanceMatrix * slWP;
+    slN = mat3(instanceMatrix) * slN;
+  #endif
+  vSlPos = (modelMatrix * slWP).xyz;
+  vSlWN = normalize(mat3(modelMatrix) * slN);
+}`;
+/* 给自带贴图 / UV 的材质(如 CC0 枪模)只叠加 SL_FX:原贴图采样不动,追加雨湿 / 雨珠 / 粗糙度变化 */
+function slAddFx(m, wet, macro) {
+  m.defines = Object.assign({}, m.defines, { SL_FX: '' });
+  const d = { wetP: new THREE.Vector4().fromArray(wet), macro: new THREE.Vector4().fromArray(macro || [0, 0, 3, 0]) };
+  m.onBeforeCompile = shader => {
+    const u = slUniforms();
+    shader.uniforms.uSlWet = u.uSlWet;
+    shader.uniforms.uSlRoof = u.uSlRoof;
+    shader.uniforms.uSlWetP = { value: d.wetP };
+    shader.uniforms.uSlMacro = { value: d.macro };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSlPos;\nvarying vec3 vSlWN;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\n' + SL_VERT_POS);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\n' + SL_FRAG_HEAD)
+      .replace('#include <map_fragment>', '#include <map_fragment>\nslFxCalc();\nslFxTint(diffuseColor.rgb, 1.0);\ndiffuseColor.rgb *= 1.0 - uSlWetP.x * slWetK;')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nslRoughFx(roughnessFactor);');
+  };
+  m.customProgramCacheKey = () => 'slfx';
+  m.needsUpdate = true;
+  return m;
 }
+
+/* 集装箱贴图组:一张贴图 = 一个 20 尺箱的侧面(6.06m × 2.6m),按米投影,12m 箱出现两次。
+   低频噪声场(色差 / 锈 / 流痕 / 凹陷)按 2×2 块计算以控制启动耗时;瓦楞轮廓逐像素解析求值 */
+const CONTAINER_TILE = 6.06;
+function makeContainerSet() {
+  const W = 1152, H = 492, ppm = W / CONTAINER_TILE;   // ≈190 px/m,每个瓦楞周期 53px
+  const mk = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; };
+  const ca = mk(), co = mk(), cn = mk(), cs = mk();
+  const ga = ca.getContext('2d'), go = co.getContext('2d'), gn = cn.getContext('2d'), gs = cs.getContext('2d');
+  const P = .279, D = .036;   // 瓦楞周期 / 深(m)
+  const phase = mx => { let ph = ((mx - .16) / P) % 1; if (ph < 0) ph += 1; return ph; };
+  const prof = ph => (ph < .25 ? 1 : ph < .5 ? 1 - (ph - .25) / .25 : ph < .75 ? 0 : (ph - .75) / .25);
+  const frame = (mx, my) => ss(.13, .19, mx) * (1 - ss(5.87, 5.93, mx)) * ss(.13, .19, my) * (1 - ss(2.41, 2.47, my));
+  // 半分辨率噪声场
+  const hw = W >> 1, hh = H >> 1;
+  const nDent = new Float32Array(hw * hh), nMac = new Float32Array(hw * hh), nMac2 = new Float32Array(hw * hh), nRust = new Float32Array(hw * hh), nStreak = new Float32Array(hw * hh);
+  for (let y = 0; y < hh; y++) for (let x = 0; x < hw; x++) {
+    const mx = (2 * x + 1) / ppm, my = (H - 1 - (2 * y + 1)) / ppm, f = frame(mx, my), v = 1 - prof(phase(mx));
+    const i = y * hw + x;
+    nDent[i] = f * (fbm2(mx * 1.3 + 2.1, my * 1.3 + 4.4, 3) - .5) * .014;
+    nMac[i] = fbm2(mx * .55 + 3.1, my * .55 + 7.7, 3);
+    nMac2[i] = fbm2(mx * 3.9 + 11.3, my * 3.9 + 1.9, 2);
+    nRust[i] = ss(.7, .87, fbm2(mx * 1.7 + 21.7, my * 1.7 + 5.3, 4) + (1 - f) * .08 + v * .05 + (1 - ss(.1, .8, my)) * .05) * (.45 + .55 * nMac2[i]);
+    nStreak[i] = ss(.5, .78, vn2(mx * 44, my * .8) * vn2(mx * 97 + 3, 4.2) * 2.4) * f;
+  }
+  const ia = ga.createImageData(W, H), io = go.createImageData(W, H), inm = gn.createImageData(W, H);
+  const A = ia.data, O = io.data, N = inm.data;
+  // 高度场(米):瓦楞 + 凹陷。行 0..H-1,高度为负代表凹入
+  const hgt = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const mx = x / ppm, f = frame(mx, (H - 1 - y) / ppm);
+    hgt[y * W + x] = f * ((prof(phase(mx)) - .5) * D + nDent[(y >> 1) * hw + (x >> 1)]);
+  }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, i4 = i * 4, hi = (y >> 1) * hw + (x >> 1);
+    const mx = x / ppm, my = (H - 1 - y) / ppm, f = frame(mx, my), ph = phase(mx), h = prof(ph);
+    // 面片:外平 0..0.25 / 下坡 0.25..0.5 / 内平 0.5..0.75 / 上坡 0.75..1
+    const slope = ph < .25 || ph >= .75 ? 0 : 1;
+    const inner = ph >= .5 && ph < .75 ? 1 : 0;
+    // 法线:高度场中心差分
+    const hx = (hgt[y * W + Math.min(W - 1, x + 1)] - hgt[y * W + Math.max(0, x - 1)]) * ppm * .5;
+    const hy = (hgt[Math.max(0, y - 1) * W + x] - hgt[Math.min(H - 1, y + 1) * W + x]) * ppm * .5;
+    let nx = -hx, ny = -hy, nz = 1; const nl = Math.hypot(nx, ny, nz); nx /= nl; ny /= nl; nz /= nl;
+    N[i4] = (nx * .5 + .5) * 255; N[i4 + 1] = (ny * .5 + .5) * 255; N[i4 + 2] = (nz * .5 + .5) * 255; N[i4 + 3] = 255;
+    // 面片明暗(烘进 alpha = 底色权重)与腔体 AO:让肋条在纯天光下也读得出棱
+    let a = 1 - f * (slope * .2 + inner * .38);
+    const ao = 1 - f * (slope * .22 + inner * .46) - ss(2.05, 2.44, my) * .2 * f;
+    let rough = .6 + inner * .06 * f, metal = .06;
+    const mac = nMac[hi], mac2 = nMac2[hi];
+    a *= .9 + mac * .2; rough += (mac2 - .5) * .12;
+    // 锈斑:边框 / 内槽 / 底缘更多
+    const rust = nRust[hi];
+    let r = 0, g = 0, b = 0;
+    if (rust > .004) {
+      const rc = .26 + mac2 * .2;   // 暗褐锈,别抢喷涂字
+      r = rc * rust; g = rc * .5 * rust; b = rc * .3 * rust;
+      a *= 1 - rust; rough = rough * (1 - rust) + .9 * rust; metal *= 1 - rust;
+    }
+    // 冷灰污渍 + 竖向流痕
+    const gr = ss(.58, .84, mac * .6 + mac2 * .4 + inner * .2) * f;
+    r += .05 * gr; g += .052 * gr; b += .054 * gr; a *= 1 - gr * .55; rough += gr * .15;
+    const stk = nStreak[hi];
+    r += .06 * stk; g += .048 * stk; b += .04 * stk; a *= 1 - stk * .5;
+    A[i4] = clamp(r, 0, 1) * 255; A[i4 + 1] = clamp(g, 0, 1) * 255; A[i4 + 2] = clamp(b, 0, 1) * 255; A[i4 + 3] = clamp(a, 0, 1) * 255;
+    O[i4] = clamp(ao, 0, 1) * 255; O[i4 + 1] = clamp(rough, 0, .999) * 255; O[i4 + 2] = clamp(metal, 0, 1) * 255; O[i4 + 3] = 255;
+  }
+  // 喷涂字层(白漆,带磨损)。px/py:米 → 像素,原点在贴图左下
+  const px = m => m * ppm, py = m => H - m * ppm;
+  gs.fillStyle = '#fff'; gs.textBaseline = 'alphabetic';
+  gs.font = '900 74px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif';
+  gs.fillText('几猫航运', px(.6), py(1.02));
+  gs.font = '700 20px "Arial Narrow", "Bahnschrift", Impact, sans-serif';
+  gs.fillText('JIMAO SHIPPING LINE', px(.63), py(.74));
+  // 猫头标记
+  const cx = px(3.55), cy = py(1.22), R = 30;
+  gs.beginPath();
+  gs.moveTo(cx - R, cy + 4); gs.lineTo(cx - R * .78, cy - R * .95); gs.lineTo(cx - R * .25, cy - R * .6);
+  gs.lineTo(cx + R * .25, cy - R * .6); gs.lineTo(cx + R * .78, cy - R * .95); gs.lineTo(cx + R, cy + 4);
+  gs.arc(cx, cy + 4, R, 0, Math.PI); gs.closePath(); gs.fill();
+  gs.textAlign = 'right';
+  gs.font = '700 40px "Arial Narrow", "Bahnschrift", Consolas, monospace';
+  gs.fillText('JMAU 402117 6', px(5.4), py(2.0));
+  gs.font = '600 19px Consolas, monospace';
+  gs.fillText('22G1', px(5.4), py(1.68));
+  gs.fillText('MAX GROSS 30,480 KG', px(5.4), py(.42));
+  // 划痕露底
+  gs.lineCap = 'round';
+  for (let i = 0; i < 30; i++) {
+    gs.strokeStyle = `rgba(255,255,255,${rand(.25, .7)})`; gs.lineWidth = rand(1, 3);
+    const x = rand(0, W), y = rand(0, H); gs.beginPath(); gs.moveTo(x, y); gs.lineTo(x + rand(-90, 110), y + rand(-5, 5)); gs.stroke();
+  }
+  const S = gs.getImageData(0, 0, W, H).data;
+  for (let i = 0; i < W * H; i++) {
+    const t = S[i * 4 + 3] / 255; if (t < .01) continue;
+    const mx = (i % W) / ppm, my = (H - 1 - ((i / W) | 0)) / ppm;
+    const k = t * ss(.34, .62, fbm2(mx * 16 + 5.5, my * 16 + 9.1, 3) + .08) * .94;
+    A[i * 4] = A[i * 4] * (1 - k) + 228 * k; A[i * 4 + 1] = A[i * 4 + 1] * (1 - k) + 228 * k; A[i * 4 + 2] = A[i * 4 + 2] * (1 - k) + 222 * k;
+    A[i * 4 + 3] *= 1 - k;
+    O[i * 4 + 1] = O[i * 4 + 1] * (1 - k) + .44 * 255 * k; O[i * 4 + 2] *= 1 - k;
+  }
+  ga.putImageData(ia, 0, 0); go.putImageData(io, 0, 0); gn.putImageData(inm, 0, 0);
+  const ta = new THREE.CanvasTexture(ca), to = new THREE.CanvasTexture(co), tn = new THREE.CanvasTexture(cn);
+  for (const t of [ta, to, tn]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy()); }
+  ta.colorSpace = THREE.SRGBColorSpace;
+  return { map: ta, orm: to, normalMap: tn };
+}
+
 function texRib() {
   return canvasTex(256, 256, (g, w, h) => {
     g.fillStyle = '#9ba1a6'; g.fillRect(0, 0, w, h);
@@ -787,52 +1123,18 @@ function texStencil(main, sub, color) {
     g.fillText(sub, w / 2, 98);
   });
 }
-/* 湿地面:roughness/metalness 共享斑点的成对贴图(拉丝 + 洼陷光泽) */
-function texWetPair() {
-  const spots = [];
-  for (let i = 0; i < 30; i++) spots.push({ x: rand(0, 512), y: rand(0, 512), rx: rand(14, 44), ry: rand(5, 14), rot: rand(0, 3.2), v: Math.floor(rand(130, 200)) });
-  const mk = kind => {
-    const c = document.createElement('canvas'); c.width = c.height = 512;
-    const g = c.getContext('2d');
-    g.fillStyle = kind === 'rough' ? '#e2e2e2' : '#000';
-    g.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 10; i++) {
-      const y = rand(0, 512), hh = rand(4, 14);
-      g.fillStyle = kind === 'rough' ? 'rgba(150,150,150,.2)' : 'rgba(50,50,50,.3)';
-      g.fillRect(0, y, 512, hh);
-    }
-    for (const s of spots) {
-      const v = kind === 'rough' ? s.v : Math.min(255, s.v + 25);
-      g.save(); g.translate(s.x, s.y); g.rotate(s.rot); g.scale(1, s.ry / s.rx);
-      g.fillStyle = `rgba(${v},${v},${v},.45)`;
-      g.beginPath(); g.arc(0, 0, s.rx, 0, 7); g.fill(); g.restore();
-    }
-    for (let i = 0; i < 900; i++) {
-      const v = Math.floor(rand(150, 245));
-      g.fillStyle = kind === 'rough' ? `rgba(${v},${v},${v},.25)` : 'rgba(0,0,0,.2)';
-      g.fillRect(rand(0, 512), rand(0, 512), 2, 2);
-    }
-    const t = new THREE.CanvasTexture(c);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.repeat.set(24, 18);
-    return t;
-  };
-  return { rough: mk('rough'), metal: mk('metal') };
-}
-
 /* ============================================================
    世界
    ============================================================ */
 const worldGroup = new THREE.Group(); scene.add(worldGroup);
 const occluders = [];   // 敌人视线遮挡体
 const colliders = [];   // {x0,x1,z0,z1} 圆柱碰撞盒(XZ 平面)
-const palette = ['#8a4a32', '#3e5a70', '#33564e', '#a06b35', '#5a5e63', '#6e3b3b'];
+const palette = ['#7e3524', '#2a3d78', '#48543a', '#7d5530', '#45494f', '#27505a'];   // 铁锈红 / 藏青 / 橄榄 / 赭黄 / 深灰 / 墨青
 let groundMesh = null, seaMesh = null;
-const puddleMeshes = [];
 
-/* ---------- 平面反射:一面镜像相机 + 低分辨率 RT,水洼/海面共享 ---------- */
+/* ---------- 平面反射:一面镜像相机 + 低分辨率 RT,供海面着色器与地面(GROUND_OUT)采样 ---------- */
 let reflRT = null, mirrorCam = null, reflEnabled = false, reflFrame = 0;
-let reflMatPuddle = null, reflMatSea = null, puddleFallbackMat = null, seaFallbackMat = null;
+let reflMatSea = null, seaFallbackMat = null;
 const BIAS_M = new THREE.Matrix4().set(.5, 0, 0, .5, 0, .5, 0, .5, 0, 0, .5, .5, 0, 0, 0, 1);
 const _reflM = new THREE.Matrix4(), _dirR = new THREE.Vector3(), _tgtR = new THREE.Vector3();
 
@@ -911,15 +1213,16 @@ function makeReflMat(tint, ripple, edgeFade, reflK, waves) {
 }
 
 function buildReflector() {
-  reflRT = new THREE.WebGLRenderTarget(256, 256, { depthBuffer: true });
-  reflRT.texture.colorSpace = THREE.SRGBColorSpace;
+  // 倒影 RT:线性 HDR + mipmap(地面按粗糙度取不同模糊级);WebGL1 退回 8 位 sRGB
+  const hw = renderer.capabilities.isWebGL2;
+  reflRT = hw
+    ? new THREE.WebGLRenderTarget(512, 512, { type: THREE.HalfFloatType, depthBuffer: true, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter })
+    : new THREE.WebGLRenderTarget(256, 256, { depthBuffer: true });
+  if (!hw) reflRT.texture.colorSpace = THREE.SRGBColorSpace;
   mirrorCam = new THREE.PerspectiveCamera(75, 1, 0.1, 700);
-  reflMatPuddle = makeReflMat(0x0a1018, 1.0, true, .9, .3);
   reflMatSea = makeReflMat(0x0a1420, 2.6, false, .5, 1.0);
   reflMatSea.uniforms.uFogDensity.value = 0.0105; // 海面与雾同浓,远处沉入大气
-  reflMatPuddle.uniforms.tRefl.value = reflRT.texture;
   reflMatSea.uniforms.tRefl.value = reflRT.texture;
-  puddleFallbackMat = new THREE.MeshStandardMaterial({ color: 0x0d1118, roughness: .06, metalness: .75 });
   seaFallbackMat = new THREE.MeshStandardMaterial({ color: 0x0a0d13, roughness: .08, metalness: .85 });
 }
 
@@ -932,7 +1235,6 @@ function updateReflector() {
   const hidden = [];
   if (groundMesh && groundMesh.visible) { groundMesh.visible = false; hidden.push(groundMesh); }
   if (seaMesh && seaMesh.visible) { seaMesh.visible = false; hidden.push(seaMesh); }
-  for (const m of puddleMeshes) if (m.visible) { m.visible = false; hidden.push(m); }
   const rainWas = rainLayers.map(l => l.lines.visible);
   rainLayers.forEach(l => { l.lines.visible = false; });
   // 镜像相机:位置/注视点关于地面(y=0)镜像
@@ -950,11 +1252,12 @@ function updateReflector() {
   // 世界空间投影矩阵:clip = bias * P * V
   _reflM.copy(BIAS_M).multiply(mirrorCam.projectionMatrix).multiply(mirrorCam.matrixWorldInverse);
   const t = nowSec;
-  for (const m of [reflMatPuddle, reflMatSea]) {
+  for (const m of [reflMatSea]) {
     m.uniforms.uReflMat.value.copy(_reflM);
     m.uniforms.uTime.value = t;
     m.uniforms.uCam.value.copy(camera.position);
   }
+  if (groundUniforms) { groundUniforms.uSlTime.value = t; groundUniforms.uReflOn.value = 1; }
   const prevRT = renderer.getRenderTarget();
   renderer.setRenderTarget(reflRT);
   renderer.render(scene, mirrorCam);
@@ -973,7 +1276,7 @@ function solidBox(w, h, d, mat, x, y, z, opts = {}) {
   return m;
 }
 
-let matContainer, matConcrete, matWood, matDark, matSteel, matYellow;
+let matContainer, matContainerTinted = [], matConcrete, matWood, matDark, matSteel, matYellow;
 
 /* Saltline 场景融合:旋转件统一驱动(起重机雷达 / 仓库排风扇 / 货轮雷达) */
 const spinners = [];
@@ -1002,17 +1305,139 @@ function buildFlock() {
   scene.add(flock);
 }
 
+/* ---------- 地面:湿沥青(Saltline apron_wet 移植) ----------
+   世界 XZ 程序化骨料 / 色差 / 水洼场(干 → 潮 → 浸透 → 水膜 → 水洼),粗糙度逐级变滑,
+   法线随湿度变平 + 雨点涟漪,标线在着色器里画(水洼能盖住它),最后混入平面倒影。 */
+let groundUniforms = null;
+const GROUND_HEAD = /* glsl */`
+uniform sampler2D tSlNoise;
+uniform sampler2D tRefl;
+uniform mat4 uReflMat;
+uniform float uSlTime;
+uniform float uSlRain;
+uniform float uReflOn;
+varying vec3 vGWorld;
+float gPuddle;
+float gSoak;
+float gFilm;
+vec2 gNxz;
+float gFbm(vec2 p) {
+  float s = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 4; i++) { s += a * texture2D(tSlNoise, p).r; p = p * 2.03 + vec2(0.17, 0.31); a *= 0.5; }
+  return s / 0.9375;
+}
+float gBand(float v, float a, float b) { return step(a, v) * step(v, b); }
+float gFbm2(vec2 p) { return texture2D(tSlNoise, p).r * 0.67 + texture2D(tSlNoise, p * 2.07 + 0.23).r * 0.33; }`;
+const GROUND_ALB = /* glsl */`
+vec2 gXZ = vGWorld.xz;
+float gGrain = gFbm(gXZ * 2.7);
+float gPatch = gFbm(gXZ * 0.33 + 0.21);
+float gMacro = gFbm(gXZ * 0.045 + 0.37);
+float gPn = gFbm2(gXZ * 0.03 + 0.13);
+// 一直在下雨:整片浸透,低洼处积成大块水洼(边缘渐变),浸透区里另有薄水膜
+gPuddle = smoothstep(0.5, 0.6, gPn);
+gSoak = 1.0 - gPuddle;
+gFilm = smoothstep(0.4, 0.46, gPn) * (1.0 - smoothstep(0.46, 0.5, gPn));
+float gDamp = 1.0;
+vec3 gAlb = mix(vec3(0.072, 0.074, 0.079), vec3(0.1, 0.1, 0.105), gGrain);
+gAlb *= (0.84 + 0.32 * gPatch) * (0.86 + 0.28 * gMacro);
+gAlb = mix(gAlb, gAlb * 0.6 + vec3(0.004, 0.0055, 0.006), gSoak);
+// 主路标线(与旧面片同位):黄虚线 / 两侧黄实线 / 白色斑马条,带磨损
+{
+  float u = gXZ.x + 75.5;
+  float wear = 0.12 + 0.88 * smoothstep(0.25, 0.62, gFbm(gXZ * 1.7 + 0.53));
+  float dash = step(0.0, u) * step(mod(u, 8.0), 3.0) * step(u, 151.0) * gBand(gXZ.y, 51.85, 52.15);
+  float edge = step(-81.0, gXZ.x) * step(gXZ.x, 69.0) * clamp(gBand(gXZ.y, 48.27, 48.53) + gBand(gXZ.y, 55.47, 55.73), 0.0, 1.0);
+  float bu = gXZ.x + 60.8;
+  float bars = step(0.0, bu) * step(bu, 7.6) * step(mod(bu, 1.7), 0.8) * gBand(gXZ.y, 48.8, 55.2);
+  vec3 yellow = vec3(0.5, 0.4, 0.1);
+  gAlb = mix(gAlb, yellow, max(dash, edge) * wear);
+  gAlb = mix(gAlb, vec3(0.68, 0.7, 0.7), bars * wear);
+}
+// 裂缝与油渍暗带
+gAlb *= 1.0 - 0.55 * smoothstep(0.035, 0.0, abs(gFbm(gXZ * 0.9 + 0.7) - 0.5));
+gAlb *= 1.0 - 0.2 * smoothstep(0.55, 0.75, gFbm(gXZ * 0.12 + 0.9));
+gAlb = mix(gAlb, vec3(0.012, 0.014, 0.015), gPuddle);
+diffuseColor.rgb *= gAlb;`;
+const GROUND_ROUGH = /* glsl */`
+float roughnessFactor = 0.62 + (gGrain - 0.5) * 0.12;
+roughnessFactor = mix(roughnessFactor, 0.27 + (gGrain - 0.5) * 0.08, gSoak * 0.9);
+roughnessFactor = mix(roughnessFactor, 0.2, gFilm);
+roughnessFactor = mix(clamp(roughnessFactor, 0.14, 1.0), 0.05, gPuddle);`;
+const GROUND_NORMAL = /* glsl */`
+{
+  vec2 gN2 = (texture2D(tSlNoise, gXZ * 2.7).gb - 0.5) * mix(0.8, 0.04, max(gFilm, gSoak * 0.85));
+  gN2 *= 1.0 - gPuddle;
+  // 雨点涟漪:每格一个落点,相位随时间推进(近处才算)
+  float gW = gPuddle + gFilm * 0.25;
+  float gNear = 1.0 - smoothstep(9.0, 30.0, distance(cameraPosition, vGWorld));
+  if (gW * gNear * uSlRain > 0.01) {
+    vec2 cell = floor(gXZ * 1.6);
+    vec2 f = fract(gXZ * 1.6) - 0.5;
+    vec2 rnd = texture2D(tSlNoise, (cell + 0.5) / 128.0).rg;
+    vec4 rnd2 = texture2D(tSlNoise, (cell + 0.37) / 128.0);
+    float ph = fract(uSlTime * (0.7 + rnd.x * 0.6) + rnd.y);
+    vec2 q = f - (rnd2.rg - 0.5) * 0.6;
+    float r = length(q);
+    float ring = sin((r - ph * 0.5) * 46.0) * smoothstep(0.5, 0.0, r) * (1.0 - ph) * smoothstep(0.0, 0.06, r);
+    gN2 += (q / max(r, 1e-3)) * ring * 0.5 * gW * gNear * uSlRain;
+  }
+  gNxz = gN2;
+  normal = normalize((viewMatrix * vec4(gN2.x, 1.0, gN2.y, 0.0)).xyz);
+}`;
+const GROUND_OUT = /* glsl */`
+{
+  vec3 gV = normalize(cameraPosition - vGWorld);
+  vec4 gRc = uReflMat * vec4(vGWorld.x, 0.0, vGWorld.z, 1.0);
+  vec2 gRuv = gRc.xy / max(gRc.w, 1e-4);
+  float gVy = clamp(gV.y, 0.0, 1.0);
+  // 倒影被表面起伏拉花:越近越强,竖向拉伸
+  float gDk = (gPuddle + gSoak * 0.2) / (1.0 + distance(cameraPosition, vGWorld) * 0.06);
+  vec2 gFwd = normalize(-gV.xz + vec2(1e-5, 0.0));
+  vec2 gSide = vec2(-gFwd.y, gFwd.x);
+  vec2 gTilt = vec2(dot(gNxz, gSide) * max(gV.y, 0.03), dot(gNxz, gFwd)) * gDk;
+  gRuv += clamp(gTilt, -0.12, 0.12) * 0.5;
+  // 模糊级:干地最糊,浸透 / 水膜渐清,水洼最清;掠射角更清
+  float gLodD = mix(3.4, 2.2, pow(1.0 - gVy, 5.0));
+  float gLod = mix(mix(gLodD, min(gLodD, 2.2), gSoak), 0.7, gPuddle);
+  vec2 gSt = vec2(0.0, 0.004 + (1.0 - gPuddle) * 0.02);
+  vec2 gLo = vec2(0.002), gHi = vec2(0.998);
+  vec3 gPr = texture2D(tRefl, clamp(gRuv, gLo, gHi), gLod).rgb * 0.5
+           + texture2D(tRefl, clamp(gRuv + gSt, gLo, gHi), gLod + 0.6).rgb * 0.25
+           + texture2D(tRefl, clamp(gRuv - gSt * 0.6, gLo, gHi), gLod + 0.6).rgb * 0.25;
+  gPr = min(gPr, vec3(48.0));
+  float gGraz = pow(1.0 - gVy, 5.0);
+  float gPw = gPuddle * 0.5 + gSoak * 0.4 * (0.35 + 0.65 * gGraz) + gFilm * 0.06 + 0.03;
+  outgoingLight = mix(outgoingLight, gPr, clamp(gPw, 0.0, 0.95) * uReflOn);
+  gl_FragColor = vec4(outgoingLight, diffuseColor.a);
+}`;
+function makeGroundMaterial() {
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, envMapIntensity: .35 });
+  m.onBeforeCompile = shader => {
+    shader.uniforms.tSlNoise = { value: getSlNoise() };
+    shader.uniforms.tRefl = { value: reflRT.texture };
+    shader.uniforms.uReflMat = { value: _reflM };   // 共享引用:updateReflector 原地更新
+    shader.uniforms.uSlTime = { value: 0 };
+    shader.uniforms.uSlRain = { value: 1 };
+    shader.uniforms.uReflOn = { value: 0 };
+    groundUniforms = shader.uniforms;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGWorld;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvGWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\n' + GROUND_HEAD)
+      .replace('#include <map_fragment>', GROUND_ALB)
+      .replace('#include <roughnessmap_fragment>', GROUND_ROUGH)
+      .replace('#include <normal_fragment_maps>', GROUND_NORMAL)
+      .replace('#include <output_fragment>', GROUND_OUT);
+  };
+  m.customProgramCacheKey = () => 'jm-ground';
+  return m;
+}
+
 function buildGround() {
-  const wet = texWetPair();
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(240, 174),
-    new THREE.MeshStandardMaterial({
-      map: texAsphalt(), roughnessMap: wet.rough, metalnessMap: wet.metal,
-      roughness: 1, metalness: .3, color: 0xb2b6ba,
-      // metalness/env 双压:暮色天空环境下,贴地平线视角的掠射镜面会把湿地烧成金镜
-      envMapIntensity: .15,
-    })
-  );
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(240, 174), makeGroundMaterial());
   ground.rotation.x = -Math.PI / 2; ground.position.set(0, 0, -7);
   ground.receiveShadow = true;
   worldGroup.add(ground);
@@ -1028,26 +1453,7 @@ function buildGround() {
   /* 码头边缘 */
   solidBox(240, 1.3, 2.2, matConcrete, 0, 0.42, -83.4);
 
-  /* 主路标线 */
-  const lineMat = new THREE.MeshStandardMaterial({ color: 0xa58f3f, roughness: 1 });
-  const dashGeo = new THREE.PlaneGeometry(3, .3);
-  for (let x = -74; x <= 74; x += 8) {
-    const d = new THREE.Mesh(dashGeo, lineMat);
-    d.rotation.x = -Math.PI / 2; d.position.set(x, .02, 52);
-    worldGroup.add(d);
-  }
-  const edgeGeo = new THREE.PlaneGeometry(150, .26);
-  [48.4, 55.6].forEach(z => {
-    const e = new THREE.Mesh(edgeGeo, lineMat);
-    e.rotation.x = -Math.PI / 2; e.position.set(-6, .02, z);
-    worldGroup.add(e);
-  });
-  const whiteMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a3, roughness: 1 });
-  for (let i = 0; i < 5; i++) {
-    const bar = new THREE.Mesh(new THREE.PlaneGeometry(.8, 6.4), whiteMat);
-    bar.rotation.x = -Math.PI / 2; bar.position.set(-60.4 + i * 1.7, .025, 52);
-    worldGroup.add(bar);
-  }
+  /* 主路标线:已并入地面着色器(GROUND_ALB),水洼倒影能盖住它 */
 
   /* —— Saltline 场景融合:码头岸线细节 —— */
   // 舷侧轮胎护舷(挂在码头壁上)
@@ -1132,7 +1538,7 @@ function buildContainers() {
       s.set(len, 2.6, 2.6);
       m4.compose(p, q, s);
       containerIM.setMatrixAt(i, m4);
-      col.set(palette[ci]).multiplyScalar(rand(1.02, 1.32));
+      col.set(palette[ci]).multiplyScalar(rand(.86, 1.08));
       containerIM.setColorAt(i, col);
       i++;
     }
@@ -1172,10 +1578,15 @@ function buildWarehouse() {
       new THREE.MeshBasicMaterial({ color: 0xffe2b8 }));
     bulb.rotation.x = Math.PI / 2; bulb.position.set(x, 8.82, z); wh.add(bulb);
   });
-  // 天窗带:屋顶东侧缺口 + 发光内衬(白天花透光,夜里映城市光)
-  const skyMat = new THREE.MeshBasicMaterial({ color: 0x3a4756 });
-  const sky1 = new THREE.Mesh(new THREE.PlaneGeometry(11, 6), skyMat);
-  sky1.rotation.x = Math.PI / 2; sky1.position.set(52, 11.9, -16); wh.add(sky1);
+  // 天窗带:屋顶东侧缺口整条透天(真实天空/雨/太阳光都从这里进来),加钢框条 + 一层薄玻璃
+  const skyGlass = new THREE.Mesh(new THREE.PlaneGeometry(11, 17),
+    new THREE.MeshBasicMaterial({ color: 0xa9bccd, transparent: true, opacity: .1, side: THREE.DoubleSide, depthWrite: false, fog: false }));
+  skyGlass.rotation.x = Math.PI / 2; skyGlass.position.set(52, 12.1, -16); skyGlass.renderOrder = 1; wh.add(skyGlass);
+  const mullionMat = new THREE.MeshStandardMaterial({ color: 0x2c3138, roughness: .6, metalness: .4 });
+  for (let mz = -23; mz <= -9; mz += 3.5) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(11, .34, .16), mullionMat);
+    bar.position.set(52, 12.0, mz); bar.castShadow = true; wh.add(bar);
+  }
   // 通风百叶(东墙内衬两块)
   const louverMat = new THREE.MeshStandardMaterial({ map: texLouver(), roughness: .8, metalness: .2 });
   [[-19.6, 6.4], [-12.4, 3.2]].forEach(([dz, dh]) => {
@@ -1241,7 +1652,7 @@ function buildCrane(cx, cz) {
   cable.position.set(cx, 11.9, cz - 1); g.add(cable);
   const spreader = new THREE.Mesh(new THREE.BoxGeometry(2.6, .3, .4), matYellow);
   spreader.position.set(cx, 5.2, cz - 1); g.add(spreader);
-  const hangC = new THREE.Mesh(new THREE.BoxGeometry(12, 2.6, 2.6), matContainer);
+  const hangC = new THREE.Mesh(new THREE.BoxGeometry(12, 2.6, 2.6), matContainerTinted[0]);
   hangC.position.set(cx, 3.7, cz - 1); hangC.castShadow = true; g.add(hangC);
   const warn = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff4040, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: .8, fog: false }));
   warn.scale.set(2.4, 2.4, 1); warn.position.set(cx, 22.8, cz + 9); g.add(warn);
@@ -1274,7 +1685,7 @@ function buildShip() {
   shipGrp.add(bridge); occluders.push(bridge);
   // 甲板集装箱
   [[-14, 8.8, -99, 0], [-14, 11.4, -99, 1], [2, 8.8, -99, 2], [2, 8.8, -95, 4], [18, 8.8, -97, 3], [-4, 8.8, -97, 5]].forEach(([x, y, z, ci]) => {
-    const c = new THREE.Mesh(new THREE.BoxGeometry(6, 2.6, 2.6), matContainer);
+    const c = new THREE.Mesh(new THREE.BoxGeometry(6, 2.6, 2.6), matContainerTinted[ci % matContainerTinted.length]);
     c.position.set(x, y, z); c.castShadow = true; shipGrp.add(c);
   });
   // —— Saltline 融合:舷名(KITTIWAKE → 夜鸥号)+ 桅杆 + 旋转雷达 ——
@@ -1366,7 +1777,7 @@ function buildProps() {
 
   // 护栏墩 & 泊位系船柱
   for (let x = -44; x <= 70; x += 14) {
-    const jb = new THREE.Mesh(new THREE.BoxGeometry(2.4, .85, .5), new THREE.MeshStandardMaterial({ color: 0x9aa0a3, roughness: .9 }));
+    const jb = new THREE.Mesh(new THREE.BoxGeometry(2.4, .85, .5), slSurface({ color: 0x6a6f76, rough: .9, wet: [.18, .6, .5, .25], macro: [.25, .14, 3, .4] }));
     jb.position.set(x, .43, 44.2); jb.castShadow = true; worldGroup.add(jb);
     addCollider(x, 44.2, 1.3, .35);
   }
@@ -1376,15 +1787,7 @@ function buildProps() {
     addCollider(x, -81.5, .38, .38);
   });
 
-  // 水洼(平面反射,倒映实景)
-  [[-52, 44, 3.2], [-20, 50, 2.4], [8, 46, 3.6], [-36, 8, 2.8], [-8, -14, 3], [30, -70, 3.4], [-46, -72, 2.6], [44, 4, 2.2],
-   [-26, -18, 2.2], [-52, -18, 2.4], [-14, 15, 2], [-60, -2, 2.6], [2, -6, 2.2], [12, -36, 2.4]].forEach(([x, z, r]) => {
-    const p = new THREE.Mesh(new THREE.CircleGeometry(r, 24), reflMatPuddle);
-    p.rotation.x = -Math.PI / 2; p.position.set(x, .021, z);
-    p.renderOrder = 1;
-    worldGroup.add(p);
-    puddleMeshes.push(p);
-  });
+  // 水洼并入地面着色器(见 makeGroundMaterial):原先的独立水洼面片不再需要
 
   // 铁丝网围栏(南 / 西 / 东)
   const fenceMat = new THREE.MeshBasicMaterial({ map: texFence(), transparent: true, alphaTest: .4, side: THREE.DoubleSide, color: 0x8a929a });
@@ -1434,6 +1837,35 @@ function buildClutter() {
     r.position.set(x, .72, z); r.castShadow = true;
     worldGroup.add(r);
   });
+
+  // 巷道指示牌(Saltline 的 "LANE" 吊牌):窄体白字 + 琥珀色编号,微自发光,雨夜里像被下方灯光照亮
+  const mkLaneSign = (x, z, rotY, no, sub) => {
+    const tex = canvasTex(512, 192, (g, w, h) => {
+      g.fillStyle = '#12171e'; g.fillRect(0, 0, w, h);
+      g.strokeStyle = 'rgba(233,238,242,.4)'; g.lineWidth = 6; g.strokeRect(9, 9, w - 18, h - 18);
+      g.textBaseline = 'middle';
+      g.fillStyle = '#e9eef2'; g.textAlign = 'left'; g.font = '600 118px "Bahnschrift", "Arial Narrow", Impact, sans-serif';
+      g.fillText('LANE', 34, 84);
+      g.fillStyle = '#ffb54d'; g.textAlign = 'right'; g.font = '600 150px "Bahnschrift", "Arial Narrow", Impact, sans-serif';
+      g.fillText(no, w - 34, 78);
+      g.fillStyle = '#8a93a0'; g.textAlign = 'left'; g.font = '600 34px "Bahnschrift", "Arial Narrow", "Microsoft YaHei", sans-serif';
+      g.fillText(sub, 36, 160);
+    });
+    const boardMat = new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: .5, roughness: .55, side: THREE.DoubleSide });
+    const grp = new THREE.Group();
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(.09, .11, 5.6, 10), matSteel);
+    pole.position.y = 2.8; pole.castShadow = true; grp.add(pole);
+    const board = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.0, .06), boardMat);
+    board.position.set(1.39, 4.9, 0);   // 悬在立杆一侧
+    board.castShadow = true; grp.add(board);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(2.6, .07, .07), matDark);
+    arm.position.set(1.3, 5.46, 0); grp.add(arm);
+    grp.position.set(x, 0, z); grp.rotation.y = rotY;
+    worldGroup.add(grp);
+    addCollider(x, z, .2, .2);
+  };
+  mkLaneSign(-36, 5.2, 0, '2', 'BERTH 4 · 四号泊位 →');
+  mkLaneSign(-50, -6, Math.PI / 2, '1', 'YARD BLOCK A · 堆场 A 区 →');
 }
 
 /* 地面雾气体积感:缓慢漂移的低空雾片 */
@@ -2644,16 +3076,23 @@ function buildRain() {
   makeRainLayer(IS_TOUCH ? 380 : 780, .62, 28, .3, .12);
   makeRainLayer(IS_TOUCH ? 220 : 460, .36, 21, .15, .2);
 }
+/* 有顶区域:雨落到屋面就停(仓库屋面高 12.45),天窗带(46.5..57.5)照常落进室内 */
+const ROOF = { x0: 27.7, x1: 64.6, z0: -24.6, z1: -7.4, top: 12.45, gx0: 46.5, gx1: 57.5 };
+function underRoof(x, z) { return x > ROOF.x0 && x < ROOF.x1 && z > ROOF.z0 && z < ROOF.z1; }
 function updateRain(dt) {
   if (!rainLayers[0] || !rainLayers[0].lines.visible) return;
+  const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
   for (const L of rainLayers) {
     const arr = L.arr;
     for (let i = 0; i < L.N; i++) {
       const o = L.off[i];
       o.y -= L.speed * dt;
       if (o.y < -1) { o.y += 26; o.x = rand(-42, 42); o.z = rand(-42, 42); }
-      const bx = camera.position.x + o.x, by = camera.position.y + o.y - 4, bz = camera.position.z + o.z;
+      const bx = cx + o.x, by = cy + o.y - 4, bz = cz + o.z;
       const j = i * 6;
+      if (by < ROOF.top && underRoof(bx, bz) && !(bx > ROOF.gx0 && bx < ROOF.gx1)) {
+        arr[j] = arr[j + 1] = arr[j + 2] = arr[j + 3] = arr[j + 4] = arr[j + 5] = -999; continue;
+      }
       arr[j] = bx; arr[j + 1] = by; arr[j + 2] = bz;
       arr[j + 3] = bx + L.slant; arr[j + 4] = by - L.len; arr[j + 5] = bz;
     }
@@ -2694,6 +3133,43 @@ raycaster.camera = camera; // Sprite.raycast 需要引用相机,否则 intersect
 
 /* 枪模:「几猫九式·改」能量突击步枪(程序化拼装,科技感) */
 const gun = new THREE.Group();
+/* 视角模型通道(Saltline 做法):独立相机 FOV 54,世界画完后清深度再叠画一遍。
+   枪挂在随主相机位姿同步的 rig 上、整棵树在图层 1:不进倒影 / 测光,也不随开镜 FOV 缩放 */
+let viewCam = null, viewPass = null;
+const viewRig = new THREE.Group();
+scene.add(viewRig);
+/* 视角模型专属补光(Saltline viewFill):挂在 rig 上跟着相机走,只在图层 1 被收集——
+   枪身常处在建筑阴影里,不补光就是一团死黑 */
+const viewKey = new THREE.DirectionalLight(0xffe2c4, 1.6);
+viewKey.position.set(-.6, 1, .35);
+viewKey.target.position.set(.2, -.25, -1);
+viewKey.layers.set(1);
+viewRig.add(viewKey, viewKey.target);
+const viewHemi = new THREE.HemisphereLight(0x9fb4d0, 0x2a2622, .3);
+viewHemi.layers.set(1);
+viewRig.add(viewHemi);
+function viewModelLayer(root) { root.traverse(o => { if (!o.isLight) o.layers.set(1); }); }
+/* 手套 / 袖料:深色织物 + 原版 glove_fabric 的湿参数(略暗化、变滑、无雨珠) */
+function vmFabric(color) {
+  return slAddFx(new THREE.MeshStandardMaterial({ color, roughness: .92, metalness: 0, envMapIntensity: .6 }), [.3, .7, .6, 0]);
+}
+function syncViewModel() {
+  viewRig.position.copy(camera.position);
+  viewRig.quaternion.copy(camera.quaternion);
+  if (viewCam) {
+    camera.updateMatrixWorld();
+    viewCam.matrixWorld.copy(camera.matrixWorld);
+    viewCam.matrixWorldInverse.copy(camera.matrixWorldInverse);
+  }
+}
+function renderFrame() {
+  syncViewModel();
+  if (composer) { composer.render(); return; }
+  renderer.render(scene, camera);
+  if (viewCam) {   // 无后期链:清深度后直画视角模型
+    renderer.autoClear = false; renderer.clearDepth(); renderer.render(scene, viewCam); renderer.autoClear = true;
+  }
+}
 let magMesh, muzzle, muzzleFlash, muzzleLight, reticleMesh, gunCellMat, ammoPanelTex;
 let panel, handR, foreR, handL, foreL, handPistol, forePistol, magAnchor;
 let stockMesh, buttPadMesh;
@@ -2787,9 +3263,10 @@ function buildGun() {
   muzzle.add(muzzleFlash);
   muzzleLight = new THREE.PointLight(0xffb36b, 0, 8, 2);
   muzzleLight.position.set(0, .05, -.8); gun.add(muzzleLight);
+  muzzleLight.layers.enable(1);   // 枪口焰同时照亮枪身
   // —— 第一人称双手(右手握把 + 左手护木) ——
-  const matGlove = new THREE.MeshStandardMaterial({ color: 0x20252f, roughness: .85 });
-  const matSleeve = new THREE.MeshStandardMaterial({ color: 0x2c3544, roughness: .88 });
+  const matGlove = vmFabric(0x181c24);
+  const matSleeve = vmFabric(0x1f2634);
   foreR = new THREE.Mesh(new THREE.BoxGeometry(.085, .085, .3), matSleeve);
   foreR.position.set(.02, -.055, .2); foreR.rotation.x = .5; gun.add(foreR);
   handR = new THREE.Mesh(new THREE.BoxGeometry(.07, .09, .13), matGlove);
@@ -2800,7 +3277,8 @@ function buildGun() {
   handL.position.set(-.028, -.052, -.36); handL.rotation.y = .2; gun.add(handL);
   gun.traverse(o => { o.castShadow = false; o.receiveShadow = true; if (o.material) o.material.fog = false; });
   gun.position.set(.22, -.24, -.46);
-  camera.add(gun);
+  viewModelLayer(gun);
+  viewRig.add(gun);
 }
 
 /* 副武器:几猫短刃(半自动手枪) */
@@ -2827,8 +3305,8 @@ function buildPistol() {
   plateP.position.set(-.026, .006, -.1); plateP.rotation.y = -Math.PI / 2;
   gunPistol.add(plateP);
   // 手(右手持枪)
-  const matGlove = new THREE.MeshStandardMaterial({ color: 0x20252f, roughness: .85 });
-  const matSleeve = new THREE.MeshStandardMaterial({ color: 0x2c3544, roughness: .88 });
+  const matGlove = vmFabric(0x181c24);
+  const matSleeve = vmFabric(0x1f2634);
   handPistol = new THREE.Mesh(new THREE.BoxGeometry(.07, .09, .12), matGlove);
   handPistol.position.set(0, -.085, -.01); handPistol.rotation.x = .2; gunPistol.add(handPistol);
   forePistol = new THREE.Mesh(new THREE.BoxGeometry(.085, .085, .3), matSleeve);
@@ -2840,11 +3318,9 @@ function buildPistol() {
   gunPistol.traverse(o => { o.castShadow = false; o.receiveShadow = true; if (o.material) o.material.fog = false; });
   gunPistol.position.set(.2, -.23, -.42);
   gunPistol.visible = false;
-  camera.add(gunPistol);
+  viewModelLayer(gunPistol);
+  viewRig.add(gunPistol);
 }
-
-const GUN_HIP = { x: .22, y: -.24, z: -.46 };
-const GUN_ADS = { x: 0, y: -.108, z: -.34 };
 
 /* —— CC0 枪模融合:Quaternius「Low Poly Animated Guns」(opengameart.org, 公有领域) ——
    P90 → 几猫九式·改 / Pistol → 几猫短刃。
@@ -2859,8 +3335,12 @@ function prepModelMat(root) {
       const ms = Array.isArray(o.material) ? o.material : [o.material];
       ms.forEach(m => {
         m.fog = false;
-        if (m.roughness !== undefined) { m.roughness = .55; m.metalness = .35; }
-        if (m.envMapIntensity !== undefined) m.envMapIntensity = .35; // 暮色环境反射收紧,否则枪身过曝
+        // 原版 gunmetal / anodized_black 的做法:高金属度 + 极暗基色 → 反射率只有几个百分点,
+        // 朝着亮天空也不会泛白;形体靠专属补光(viewKey)的高光与雨珠来读
+        if (m.roughness !== undefined) { m.roughness = .52; m.metalness = .78; }
+        if (m.color) m.color.setRGB(.05, .056, .082);
+        if (m.envMapIntensity !== undefined) m.envMapIntensity = 1.0;
+        if (m.isMeshStandardMaterial) slAddFx(m, [0, .75, .6, .5]);   // 原版 gunmetal 的湿参数:不暗化、变滑、雨珠
       });
     }
   });
@@ -2905,6 +3385,7 @@ function dressRifle(gltf) {
   plate.rotation.y = -Math.PI / 2;
   plate.scale.setScalar(1.2);
   reticleMesh.position.set(0, .108, -.06); // 瞄具高度 = 膛线 .108,ADS 居中
+  viewModelLayer(gun);
 }
 function dressPistol(gltf) {
   clearBody(gunPistol);
@@ -2923,6 +3404,7 @@ function dressPistol(gltf) {
   plateP.scale.setScalar(1.3);
   handPistol.position.set(0, -.05, .12);   // 手握握把(枪尾下方)
   forePistol.position.set(.02, -.09, .16);
+  viewModelLayer(gunPistol);
 }
 function loadGunModels() {
   const loader = new GLTFLoader();
@@ -3147,7 +3629,8 @@ function updateGun(dt) {
   // 姿态
   const isRifle = curWeapon === 'rifle';
   const g = isRifle ? gun : gunPistol;
-  const HIP = isRifle ? { x: .27, y: -.285, z: -.55 } : { x: .21, y: -.24, z: -.5 };
+  // 视角相机 FOV 54:枪比过去(主相机 75°)大约 1.5 倍,腰射位再凑近一点,像原版那样占住右下角
+  const HIP = isRifle ? { x: .25, y: -.25, z: -.47 } : { x: .21, y: -.23, z: -.44 };
   const ADSP = isRifle ? { x: 0, y: -.108, z: -.34 } : { x: 0, y: -.078, z: -.3 };
   const t = ss(0, 1, adsT);
   const bx = lerp(HIP.x, ADSP.x, t);
@@ -4307,6 +4790,7 @@ function onResize() {
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  if (viewCam) { viewCam.aspect = w / h; viewCam.updateProjectionMatrix(); }
   if (composer) {
     composer.setSize(w, h);
     if (gradePass) gradePass.uniforms.uAspect.value = w / h;
@@ -4331,7 +4815,7 @@ function applyQuality() {
   // 平面反射:高/中开启,低画质降级为光泽材质
   const useRefl = q !== 'low' && !!reflRT;
   reflEnabled = useRefl;
-  puddleMeshes.forEach(m => { m.material = useRefl ? reflMatPuddle : puddleFallbackMat; });
+  if (!useRefl && groundUniforms) groundUniforms.uReflOn.value = 0;
   if (seaMesh) seaMesh.material = useRefl ? reflMatSea : seaFallbackMat;
   // 后期链:低画质关 bloom 与体积光(调色保留,单 pass 开销小)
   if (bloomPass) bloomPass.enabled = q !== 'low';
@@ -4365,7 +4849,7 @@ let menuT = 0;
 function menuCamera(dt) {
   menuT += dt * .3;
   const n = MENU_PATH.length;
-  const f = menuT % n;
+  const f = ((menuT % n) + n) % n;
   const i = Math.floor(f), t = ss(0, 1, f - i);
   const a = MENU_PATH[i], b = MENU_PATH[(i + 1) % n];
   camera.position.set(
@@ -4381,7 +4865,7 @@ let lastT = performance.now();
 let nowSec = 0;
 function loop(t) {
   requestAnimationFrame(loop);
-  const dt = Math.min(.05, (t - lastT) / 1000);
+  const dt = Math.min(.05, Math.max(0, (t - lastT) / 1000)); // 时间戳倒退(异常环境)时按 0 处理,防止 NaN/负数渗入动画
   lastT = t;
   nowSec = t / 1000;
   updateSky(dt); // 天空时间/片状闪电:全阶段驱动(菜单里云也在飘)
@@ -4402,7 +4886,8 @@ function loop(t) {
   }
   updateMist(dt);
   updateReflector();
-  // 眼适应:每 30 帧测一次场景 log 平均亮度,平滑调曝光(盐线 adapt 简化版)
+  AudioFX.setIndoor(underRoof(camera.position.x, camera.position.z));
+  // 眼睛适应:每 30 帧测一次场景 log 平均亮度得到目标曝光,逐帧向目标平滑(τ=1.5s,同原版 adaptTau)
   if (adaptRT && composer) {
     adaptFrame++;
     if (adaptFrame % 30 === 0) {
@@ -4410,21 +4895,24 @@ function loop(t) {
         const prevRT = renderer.getRenderTarget();
         renderer.setRenderTarget(adaptRT);
         renderer.render(scene, camera);
+        // 浮点帧缓冲只保证 FLOAT 回读:three 的 readRenderTargetPixels 对 HalfFloat 目标用 HALF_FLOAT,
+        // 在 ANGLE/D3D11 上会静默失败(缓冲全 0 → 曝光永远压到下限)。这里直接按 FLOAT 读。
+        gl.readPixels(0, 0, 64, 36, gl.RGBA, gl.FLOAT, adaptBuf);
         renderer.setRenderTarget(prevRT);
-        renderer.readRenderTargetPixels(adaptRT, 0, 0, 64, 36, adaptBuf);
         let sum = 0, wsum = 0;
         for (let y = 0; y < 36; y++) for (let x = 0; x < 64; x++) {
           const i = (y * 64 + x) * 4;
           const lum = .2126 * adaptBuf[i] + .7152 * adaptBuf[i + 1] + .0722 * adaptBuf[i + 2];
           const w = 1 + 3 * (1 - Math.hypot(x - 32, y - 18) / 40);
-          sum += Math.log2(Math.max(lum, 1e-4)) * w; wsum += w;
+          sum += Math.log2(Math.max(Number.isFinite(lum) ? lum : 0, 1e-4)) * w; wsum += w;
         }
         const avg = Math.pow(2, sum / wsum);
-        if (!adaptK) adaptK = 1.1 * avg; // 首帧自校准:保住已调好的明暗关系
-        const target = clamp(adaptK / Math.max(avg, 1e-3), .78, 1.15);
-        adaptExp += (target - adaptExp) * Math.min(1, dt / 1.5);
+        adaptTarget = clamp(1.1 * Math.pow(ADAPT_KEY / Math.max(avg, 1e-4), .85), ADAPT_MIN, ADAPT_MAX);
+        if (!adaptInit) { adaptExp = adaptTarget; adaptInit = true; } // 首次测光直接到位,避免开场渐变
+        adaptLast = { avg: +avg.toFixed(4), target: +adaptTarget.toFixed(3), exp: +adaptExp.toFixed(3), stats: meterStats(adaptBuf) };
       } catch (e) { /* 测光失败:沿用上一次曝光 */ }
     }
+    adaptExp += (adaptTarget - adaptExp) * (1 - Math.exp(-dt / 1.5));
   }
   // 太阳屏幕位置 + 遮挡测试:体积光与光斑共用
   let sunVis = 0;
@@ -4448,12 +4936,12 @@ function loop(t) {
     gradePass.uniforms.uDamage.value = damageAlpha;
     gradePass.uniforms.uLowHealth.value = (phase.cur === 'playing' && game.hp < 32) ? clamp(1 - game.hp / 32, 0, 1) * .9 : 0;
     gradePass.uniforms.uAds.value = adsT;
-    gradePass.uniforms.uFlash.value = skyMat ? skyMat.uniforms.uFlash.value : 0;
+    gradePass.uniforms.uFlash.value = 0; // 预留:受击/爆炸闪白(当前无来源,切勿接雷电——会整屏发白)
     gradePass.uniforms.uSunUv.value.set(_sunNdc.x * .5 + .5, _sunNdc.y * .5 + .5);
     gradePass.uniforms.uSunVis.value = sunVis;
     gradePass.uniforms.uExposure.value = adaptExp;
   }
-  if (composer) composer.render(); else renderer.render(scene, camera);
+  renderFrame();
 }
 
 async function boot() {
@@ -4488,6 +4976,12 @@ async function boot() {
         });
         composer = new EffectComposer(renderer, rt);
         composer.addPass(new RenderPass(scene, camera));
+        viewCam = new THREE.PerspectiveCamera(54, size.x / size.y, .01, 10);
+        viewCam.layers.set(1);
+        viewCam.matrixAutoUpdate = false; viewCam.matrixWorldAutoUpdate = false;
+        viewPass = new RenderPass(scene, viewCam);
+        viewPass.clear = false; viewPass.clearDepth = true;
+        composer.insertPass(viewPass, 1);
         bloomPass = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), .5, .5, .82);
         composer.addPass(bloomPass);
         godRayPass = new ShaderPass(GODRAY_PASS);
@@ -4502,12 +4996,16 @@ async function boot() {
     } catch (e) {
       console.warn('[jimao] 后期链不可用,回退直渲', e);
     }
-    matContainer = new THREE.MeshStandardMaterial({ map: texContainer(), roughness: .82, metalness: .12, envMapIntensity: .55 });
-    matConcrete = new THREE.MeshStandardMaterial({ color: 0x3a3e45, roughness: .95 });
-    matWood = new THREE.MeshStandardMaterial({ color: 0x6b543a, roughness: .9 });
-    matDark = new THREE.MeshStandardMaterial({ color: 0x1a1e24, roughness: .7, metalness: .2 });
-    matSteel = new THREE.MeshStandardMaterial({ color: 0x2a2e36, roughness: .65, metalness: .35 });
-    matYellow = new THREE.MeshStandardMaterial({ color: 0xc7902e, roughness: .6 });
+    const cset = makeContainerSet();
+    const contOpts = { map: cset.map, orm: cset.orm, normalMap: cset.normalMap, tile: [CONTAINER_TILE, 2.6], tint: 1, wet: SL_WET_PAINT, macro: SL_MACRO_STD, env: .55, uvOff: [CONTAINER_TILE / 2, 1.3] };
+    matContainer = slSurface(contOpts);   // 实例化堆场箱:底色由实例颜色给
+    // 非实例化的集装箱(吊具下 / 甲板上)没有实例颜色,着色模式的底色要自带,否则是白箱
+    matContainerTinted = palette.map(hex => slSurface(Object.assign({}, contOpts, { color: hex })));
+    matConcrete = slSurface({ color: 0x3a3e45, rough: .95, wet: [.18, .6, .5, .25], macro: [.25, .14, 3, .4] });
+    matWood = slSurface({ color: 0x6b543a, rough: .9, wet: [.15, .55, .4, 0], macro: [.3, .16, 4, .45] });
+    matDark = slSurface({ color: 0x1a1e24, rough: .7, metal: .2, wet: [.08, .6, .5, .3], macro: [.1, .08, 5, .15] });
+    matSteel = slSurface({ color: 0x2a2e36, rough: .65, metal: .35, wet: [0, .75, .6, .5], macro: [.08, .06, 6, 0] });
+    matYellow = slSurface({ color: 0xc7902e, rough: .6, wet: SL_WET_PAINT, macro: SL_MACRO_STD });
     // 全同步构建:不依赖任何定时器/rAF,后台标签被强节流也不会卡死
     buildReflector();
     buildGround(); setLoading(16, '正在浇湿港区地面');
@@ -4520,7 +5018,7 @@ async function boot() {
     buildEnemies(); setLoading(84, '正在安排巡逻兵摸鱼');
     buildGun(); buildPistol(); buildEffects(); buildDecals(); buildRain(); setLoading(92, '正在给弹匣压入子弹');
     loadGunModels(); // 异步融合 CC0 枪模;失败或未加载完成时程序化枪模兜底
-    buildCompass(); buildNav(); buildDamageArcs(); buildAmmoPips(); buildWarn(); buildFlash(); bindUI(); bindInput(); applyQuality(); bakeMap(); setLoading(98, '正在校准全息瞄具');
+    buildCompass(); buildNav(); buildDamageArcs(); buildAmmoPips(); buildWarn(); bindUI(); bindInput(); applyQuality(); bakeMap(); setLoading(98, '正在校准全息瞄具');
     setLoading(100, '行动准备完毕');
     const wait = Math.max(0, 1400 - (performance.now() - t0));
     await new Promise(r => setTimeout(r, wait + 30));
@@ -4552,11 +5050,12 @@ window.__jm = {
   // Saltline 融合增件:波次/新敌人/方向弧/评级/天空
   waveState, triggerWave, resetWaves,
   sky: () => skyMat, thunder, grade: () => gradePass, godRay: () => godRayPass,
+  adapt: () => ({ exp: adaptExp, target: adaptTarget, last: adaptLast }), // 眼适应测光诊断
   spawnDog: (x, z) => { const e = new DogEnemy({ x, z }, enemies.length); enemies.push(e); waveSpawnTotal++; return e; },
   spawnGull: (x, z) => { const e = new GullEnemy({ x, z }, enemies.length); enemies.push(e); waveSpawnTotal++; return e; },
   showWarn, showDamageArc, rating: () => ratingFor(),
   setADS(on) { adsHold = !!on; },
-  tick(dt = .016) { update(dt); updateReflector(); if (composer) composer.render(); else renderer.render(scene, camera); },
+  tick(dt = .016) { update(dt); updateReflector(); renderFrame(); },
   probe(nx, ny) {
     const r2 = new THREE.Raycaster();
     r2.camera = camera;

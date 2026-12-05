@@ -1,0 +1,8 @@
+Flask==3.1.0
+gunicorn==23.0.0
+pypdf==5.1.0
+requests==2.32.3
+
+# Optional PDF fallbacks for damaged or unusual PDFs:
+# pymupdf==1.25.1
+# pikepdf==9.5.2

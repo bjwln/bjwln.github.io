@@ -100,7 +100,10 @@ body { overflow: hidden; background: #0b0d12 !important; }
   background: radial-gradient(ellipse at center, transparent 42%, rgba(150, 12, 12, .62) 100%); }
 
 /* ---------- HUD ---------- */
-.jm-hud { position: absolute; inset: 0; z-index: 30; pointer-events: none; font-family: "PingFang SC", "Microsoft YaHei", sans-serif; }
+/* Saltline 式 HUD 字体:窄体大写无衬线(Windows Bahnschrift / macOS DIN Alternate / Android Roboto Condensed),中文逐字回退 */
+.jm-hud { position: absolute; inset: 0; z-index: 30; pointer-events: none; text-transform: uppercase;
+  font-family: "Bahnschrift", "DIN Alternate", "Roboto Condensed", "Arial Narrow", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-stretch: 87.5%; font-variant-numeric: tabular-nums; }
 .jm-hud b, .jm-hud i { font-style: normal; }
 
 /* 罗盘 */
@@ -130,11 +133,11 @@ body { overflow: hidden; background: #0b0d12 !important; }
 }
 .jm-obj-head { display: flex; align-items: center; justify-content: space-between; gap: 14px;
   font-size: 11px; letter-spacing: 2.5px; color: #8a93a0; margin-bottom: 7px; }
-.jm-timer { font-family: Consolas, "Courier New", monospace; font-size: 15px; letter-spacing: 1px; color: #e8d5a0; }
+.jm-timer { font-family: inherit; font-size: 16px; letter-spacing: 1.5px; color: #e8d5a0; }
 .jm-timer.jm-timer-warn { color: #ff6b4a; animation: jm-blink 1s infinite; }
 @keyframes jm-blink { 50% { opacity: .35; } }
 .jm-obj { display: flex; align-items: center; gap: 9px; font-size: 13px; color: #c9d1d9; padding: 3px 0; letter-spacing: 1px; }
-.jm-obj-dist { margin-left: auto; padding-left: 10px; font-family: Consolas, monospace; font-size: 11.5px; color: #59d7ff; }
+.jm-obj-dist { margin-left: auto; padding-left: 10px; font-family: inherit; font-size: 12.5px; letter-spacing: .5px; color: #59d7ff; }
 .jm-obj.jm-current { color: #eef4f8; }
 .jm-obj.jm-current .jm-obj-dot { border-color: #7fe6ff; background: rgba(89, 215, 255, .45); }
 .jm-obj-dot { flex: none; width: 8px; height: 8px; transform: rotate(45deg);
@@ -151,14 +154,14 @@ body { overflow: hidden; background: #0b0d12 !important; }
 .jm-health-fill { height: 100%; width: 100%; border-radius: 3px; background: linear-gradient(90deg, #52e09a, #a8e05c); transition: width .18s; }
 .jm-health.jm-low .jm-health-fill { background: linear-gradient(90deg, #ff5f4a, #ff9e5e); }
 .jm-health.jm-low { animation: jm-blink 1.1s infinite; }
-.jm-health-num { font-family: Consolas, monospace; font-size: 15px; color: #dfe5ea; min-width: 30px; }
+.jm-health-num { font-family: inherit; font-size: 17px; letter-spacing: .5px; color: #dfe5ea; min-width: 30px; }
 
 /* 弹药 */
 .jm-ammo { position: absolute; bottom: 14px; right: 18px; text-align: right; }
 .jm-ammo-num { line-height: 1; }
-.jm-ammo-num b { font-family: Consolas, "Courier New", monospace; font-size: 42px; font-weight: 700; color: #f2f2f2; }
+.jm-ammo-num b { font-family: inherit; font-size: 46px; font-weight: 600; letter-spacing: .02em; color: #f2f2f2; }
 .jm-ammo-num b.jm-ammo-low { color: #ff9e5e; animation: jm-blink .9s infinite; }
-.jm-ammo-num span { font-family: Consolas, monospace; font-size: 15px; color: #8a93a0; margin-left: 4px; }
+.jm-ammo-num span { font-family: inherit; font-size: 16px; letter-spacing: .04em; color: #8a93a0; margin-left: 4px; }
 .jm-ammo-warn { font-size: 11px; letter-spacing: 3px; color: #ff9e5e; margin-top: 2px; animation: jm-blink 1s infinite; }
 .jm-ammo-name { font-size: 10.5px; letter-spacing: 3px; color: #7d8590; margin-top: 4px; }
 
@@ -465,9 +468,6 @@ body { overflow: hidden; background: #0b0d12 !important; }
 /* ---------- 伤害方向弧:受击时指向火力来源,随转身跟踪 ---------- */
 .jm-arcs { position: absolute; inset: 0; z-index: 41; pointer-events: none; }
 
-/* ---------- 片状闪电白幕(SALTLINE_POST uFlash 的无后期等价) ---------- */
-.jm-flash { position: absolute; inset: 0; z-index: 43; pointer-events: none; opacity: 0;
-  background: rgb(214, 226, 255); mix-blend-mode: screen; will-change: opacity; }
 .jm-arc { position: absolute; left: 50%; top: 50%; width: min(72vh, 94vw); aspect-ratio: 1;
   transform: translate(-50%, -50%); opacity: 0; will-change: transform, opacity; }
 .jm-arc svg { width: 100%; height: 100%; display: block; overflow: visible; }
@@ -493,7 +493,7 @@ body { overflow: hidden; background: #0b0d12 !important; }
 .jm-rating { display: flex; align-items: baseline; justify-content: space-between; gap: 14px;
   margin: 14px 0 2px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .12); }
 .jm-rating span { font-size: 12px; letter-spacing: 4px; color: #8a93a0; }
-.jm-rating b { font-family: Consolas, "Courier New", monospace; font-size: 46px; line-height: .9;
+.jm-rating b { font-family: "Bahnschrift", "DIN Alternate", "Roboto Condensed", "Arial Narrow", sans-serif; font-stretch: 87.5%; font-size: 48px; line-height: .9;
   font-weight: 700; color: #ffb54d; letter-spacing: .08em; }
 .jm-rating b.jm-r-s { color: #52e09a; text-shadow: 0 0 14px rgba(82, 224, 154, .45); }
 .jm-rating b.jm-r-a { color: #59d7ff; }

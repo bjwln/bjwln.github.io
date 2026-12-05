@@ -1,0 +1,78 @@
+services:
+  paper:
+    build: .
+    restart: unless-stopped
+    init: true
+    env_file:
+      - .env
+    environment:
+      PAPER_DATA_DIR: /data
+      PAPER_SECRET_KEY: ${PAPER_SECRET_KEY:?Set PAPER_SECRET_KEY in .env}
+      PAPER_SESSION_COOKIE_SECURE: ${PAPER_SESSION_COOKIE_SECURE:-true}
+    volumes:
+      - paper_data:/data
+    expose:
+      - "8000"
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles:
+      - tunnel
+    restart: unless-stopped
+    depends_on:
+      paper:
+        condition: service_healthy
+    environment:
+      TUNNEL_TOKEN: ${PAPER_TUNNEL_TOKEN:-}
+    command:
+      - tunnel
+      - --no-autoupdate
+      - run
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  caddy:
+    image: caddy:2.8-alpine
+    profiles:
+      - direct
+    restart: unless-stopped
+    depends_on:
+      paper:
+        condition: service_healthy
+    environment:
+      PAPER_DOMAIN: ${PAPER_DOMAIN:-paper.tysweb.site}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  paper_data:
+  caddy_data:
+  caddy_config:

@@ -11,7 +11,7 @@
   const episodeText = ep => {
     const t = String(ep == null ? '' : ep).trim()
     if (!t) return ''
-    return t === '看完' ? '看完' : `看到第 ${t} 集`
+    return t === '看完' ? '看完' : `看完第 ${t} 集`
   }
   const STATUS_COLOR = { '在看': '#3b82f6', '想看': '#f59e0b', '看完': '#22c55e', '弃': '#71717a' }
 

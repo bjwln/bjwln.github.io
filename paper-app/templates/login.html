@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <title>登录 · 论文分析工作台</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}?v=20261203b">
+</head>
+<body class="login-page">
+  <main class="login-shell">
+    <section class="login-card" aria-labelledby="login-title">
+      <div class="login-mark" aria-hidden="true">文</div>
+      <p class="eyebrow">教师授权的独立空间</p>
+      <h1 id="login-title">论文分析工作台</h1>
+      <p class="login-copy">登录后只能访问自己的文献库、分析结果和导出记录。</p>
+
+      {% if error %}
+      <div class="message error login-error" role="alert">{{ error }}</div>
+      {% endif %}
+
+      <form method="post" action="{{ url_for('main.login_submit') }}" class="login-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label>用户名
+          <input
+            type="text"
+            name="username"
+            value="{{ username }}"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            required
+            autofocus
+          >
+        </label>
+        <label>密码
+          <input
+            type="password"
+            name="password"
+            autocomplete="current-password"
+            required
+          >
+        </label>
+        <button class="primary login-submit" type="submit">进入工作台</button>
+      </form>
+      <p class="login-footnote">账号由教师创建。忘记密码请联系教师重置，不开放自主注册。</p>
+    </section>
+  </main>
+</body>
+</html>

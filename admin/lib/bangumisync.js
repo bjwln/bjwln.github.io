@@ -120,6 +120,13 @@ function firstNum() {
   return null;
 }
 
+// 标题里的「第N集/话」集号(正片标记);没有则 null
+function epNo(title) {
+  const m = String(title == null ? '' : title).match(/第\s*(\d{1,4})\s*[集话]/);
+  const n = m ? Number(m[1]) : NaN;
+  return Number.isFinite(n) && n > 0 && n < 3000 ? n : null;
+}
+
 // 从一批标题里解析最大集数:强信号「第N集」,弱信号退化到首个数字(官方UP的
 // 分集标题通常带系列名,而搜索兜底里无系列名的标题不可靠,故本函数用于可信来源)
 // 含「预告」的标题不算正片集数(如「第N集预告」视频)
@@ -168,17 +175,19 @@ async function fromBangumiPage(link) {
     const n = Number(firstNum(e.title, e.long_title)) || 0;
     if (n > newestN) { newestN = n; newest = e; }
   }
-  const latest_desc = String((newest && newest.long_title) || (newest && newest.title) || '')
+  // 分集的 long_title 只是小标题(如「慕兰之战26」),不是剧情简介:拼进「最新标题」就够了,
+  // 不再作为 latest_desc 返回,否则每次同步都把卡片介绍冲成这行小标题(和「最新」一行重复)
+  const episodeDesc = String((newest && newest.long_title) || (newest && newest.title) || '')
     .replace(/\s+/g, ' ').trim().slice(0, 300);
-  // 最新标题:PGC 的 ep.title 只有集号,拼上分集简介更有信息量(避免与简介重复)
+  // 最新标题:PGC 的 ep.title 只有集号,拼上分集标题更有信息量
   let latest_title = String((newest && newest.title) || '');
-  if (latest_desc && !/第\s*\d+\s*集/.test(latest_desc)) latest_title = `第${best}集 ${latest_desc}`;
-  else if (!latest_title) latest_title = latest_desc;
+  if (episodeDesc && !/第\s*\d+\s*集/.test(episodeDesc)) latest_title = `第${best}集 ${episodeDesc}`;
+  else if (!latest_title) latest_title = episodeDesc;
   return {
     total: String(best),
     source: 'B站番剧',
     latest_title: latest_title.slice(0, 120),
-    latest_desc,
+    latest_desc: '',
     latest_cover: String((newest && newest.cover) || ''),
     latest_url: newest && newest.id ? 'https://www.bilibili.com/bangumi/play/ep' + newest.id : '',
   };
@@ -347,8 +356,9 @@ async function fetchTotal(link, fallbackTitle, syncUrl) {
   // B站:空间链接(或搜索链接) → 多通道取该 UP 的投稿列表:
   //   通道一 recArchivesByKeywords(带系列名关键词) → 通道二 同接口不带关键词(全部投稿)
   //   → 通道三 搜索接口(风控最松,按发布时间,再按 UP 过滤)
-  // 未看数 = 用户填的「已看视频链接」在投稿列表(按时间倒序)中的位置
-  // 「看到」可在条目未填时由已看视频自动推出(第N集标记,或投稿序号)
+  // 「看完」由已看视频推出(标题里的第N集;无编号的杂谈型UP用投稿序号),未看数统一在 syncAll 里
+  // 按「更新至 − 看完」计算。不能直接拿「比已看视频新的投稿条数」当未看数:合集/花絮/杂谈等
+  // 非正片投稿也会被算进去(元武帝虾仁曾因此报未看 105,实际 86)
   // 抖音:风控较强,自动抓取大概率失败 → 降级为手动填写
 
   const douyinVideoId = url => {
@@ -360,20 +370,35 @@ async function fetchTotal(link, fallbackTitle, syncUrl) {
     return null
   }
 
+  // 单支视频信息:本机 view 接口被风控(412)时走 Cloudflare Worker 出口
+  async function viewVideo(bvid) {
+    if (!bvid) return null
+    let v = null
+    try {
+      const d = await fetchJson('https://api.bilibili.com/x/web-interface/view?bvid=' + bvid)
+      if (d.code === 0 && d.data) v = d.data
+    } catch { }
+    if (!v) {
+      try { const r = await cf.viewVideo(bvid); if (r && r.code === 0 && r.data) v = r.data } catch { }
+    }
+    return v
+  }
+
   // 投稿列表接口(feed/recArchives)的简介常为空串:补一次单视频 view 拿完整简介
   async function enrichLatestDesc(result) {
     if (result.latest_desc) return
     const bv = (String(result.latest_url || '').match(/video\/(BV[0-9A-Za-z]+)/) || [])[1] || ''
     if (!bv) return
-    let v = null
-    try {
-      const d = await fetchJson('https://api.bilibili.com/x/web-interface/view?bvid=' + bv)
-      if (d.code === 0 && d.data) v = d.data
-    } catch { }
-    if (!v) {
-      try { const r = await cf.viewVideo(bv); if (r && r.code === 0 && r.data) v = r.data } catch { }
-    }
+    const v = await viewVideo(bv)
     if (v && v.desc) result.latest_desc = String(v.desc).replace(/\s+/g, ' ').trim().slice(0, 300)
+  }
+
+  // 已看视频不在已抓到的投稿列表里时(动态通道只取最近 30 支/列表不完整),单独查它的标题认集号
+  async function resolveWatchedEpisode(result, watchedBvid) {
+    if (!watchedBvid || result.episode != null) return
+    const v = await viewVideo(watchedBvid)
+    const n = v && epNo(v.title)
+    if (n) result.episode = String(n)
   }
 
   async function fetchUpInfo(item) {
@@ -444,8 +469,8 @@ async function fetchTotal(link, fallbackTitle, syncUrl) {
         }
         if (feedArcs.length) {
           feedArcs.sort((a, b) => (b.pubdate || 0) - (a.pubdate || 0))
-          const result = buildUpResult(feedArcs, title)
-          if (result) { await enrichLatestDesc(result); return result }
+          const result = buildUpResult(feedArcs, watchedBvid)
+          if (result) { if (result.episodic) await enrichLatestDesc(result); await resolveWatchedEpisode(result, watchedBvid); return result }
         }
       } catch { /* feed 被风控/Cookie 失效时退回 recArchives 通道 */ }
     }
@@ -493,7 +518,10 @@ async function fetchTotal(link, fallbackTitle, syncUrl) {
         tried.push(kw)
         const got = await fetchArchives(mid, kw)
         absorb(got.archives)
-        if (got.complete) complete = true
+        // 只有「全部投稿」通道(不带关键词)取完整,才能证明列表完整。关键词通道只命中系列视频,
+        // 它取完了不代表全部投稿就这些:否则全量通道被风控截断时,无编号UP会按残缺列表的条数
+        // 报「更新至」并写回线上
+        if (!kw && got.complete) complete = true
       }
     }
     // 通道三:搜索接口(按发布时间,抓两页;按 UP 过滤,防止关键词噪声混入)
@@ -519,61 +547,69 @@ async function fetchTotal(link, fallbackTitle, syncUrl) {
     if (!archives.length) throw new Error((lastMsg || '未找到该UP主的投稿') + '(可能被B站风控,稍后自动重试)')
 
     const result = buildUpResult(archives, watchedBvid, complete)
-    if (!result) throw new Error('该UP投稿超过500条且标题无「第N集」编号,无法统计总数')
-    await enrichLatestDesc(result)
+    if (!result) {
+      throw new Error(complete
+        ? '该UP投稿超过500条且标题无「第N集」编号,无法统计总数'
+        : '投稿列表没取完整(被B站风控截断),无编号UP无法统计总数,稍后自动重试');
+    }
+    if (result.episodic) await enrichLatestDesc(result)
+    await resolveWatchedEpisode(result, watchedBvid)
     return result
   }
 
   // 从一批投稿(对象含 bvid/title/pic/pubdate)计算 UP 条目结果:
-  // 总数=标题「第N集」最大值(充电/抢先看/预告已在来源层过滤,此处再兜底过滤标题含「充电」的);
-  // 最新=过滤后时间最新的一条;未看=已看视频在列表(新→旧)中的位置
+  // 总数=标题「第N集」最大值(充电/预告不参与);最新=过滤后时间最新的一条;
+  // episode=已看视频推出的「看完」(第N集标记,或完整列表下的投稿序号)
   function buildUpResult(archives, watchedBvid, complete) {
     archives = archives.slice().sort((a, b) => (b.pubdate || 0) - (a.pubdate || 0))
     // 充电专属视频不计入集数、也不作为「最新一集」(未充电看不了;标题必带「充电」标注)。
-    // 若全部被过滤(整UP都是充电)则保留原列表,避免条目报错
-    const freeArcs = archives.filter(a => !/充电/.test(String(a.title || '')))
-    if (freeArcs.length) archives = freeArcs
+    // 若全部被过滤(整UP都是充电)则保留原列表,避免条目报错。
+    // 预告同理(「第N集预告」不是正片,计入会把总数顶高一集,与 maxEpFromTitles/番剧通道口径一致);
+    // 只看第一个逗号前的集号段,避免误伤副标题里带「预告」二字的正片(如「第319集，预告函」)
+    const isPreview = a => /预告/.test(String(a.title || '').split(/[，,]/)[0])
+    const realArcs = archives.filter(a => !/充电/.test(String(a.title || '')) && !isPreview(a))
+    if (realArcs.length) archives = realArcs
     const newest = archives[0]
 
     // 总数:优先认「第N集/话」强标记(连载UP);没有编号的杂谈型UP用投稿总数
     let maxEp = null
     for (const a of archives) {
-      const m2 = String(a.title || '').match(/第\s*(\d{1,4})\s*[集话]/)
-      if (!m2) continue
-      const n = Number(m2[1])
-      if (Number.isFinite(n) && n > 0 && n < 3000 && (maxEp == null || n > maxEp)) maxEp = n
+      const n = epNo(a.title)
+      if (n != null && (maxEp == null || n > maxEp)) maxEp = n
     }
     const count = archives.length
-    const latest_desc = String(newest.desc || '').replace(/\s+/g, ' ').trim().slice(0, 300)
+    const episodic = maxEp != null
+    // 最新视频简介只给连载UP(有「第N集」编号,简介=这一集的剧情)留着更新卡片介绍;
+    // 无编号的杂谈型UP每条视频的简介是它自己的文案,拿来当介绍会把手写的UP介绍冲掉
+    const latest_desc = episodic ? String(newest.desc || '').replace(/\s+/g, ' ').trim().slice(0, 300) : ''
     const result = {
-      total: maxEp != null ? String(maxEp) : (complete ? String(count) : null),
+      total: episodic ? String(maxEp) : (complete ? String(count) : null),
       source: 'UP主最新投稿',
       latest_title: String(newest.title || ''),
       latest_desc,
       latest_cover: String(newest.pic || '').replace(/^http:\/\//, 'https://'),
       latest_url: newest.bvid ? 'https://www.bilibili.com/video/' + newest.bvid : '',
       latest_pubdate: newest.pubdate || null,
+      episodic,
     }
     if (result.total == null) return null
 
-    // 未看对比:已看视频在投稿列表(新→旧)中的位置 = 之后还有几支没看;
-    // 「看到」自动填写:已看视频标题带第N集直接用;否则用投稿序号(第 count-wi 支)
+    // 「看完」从已看视频推出:标题带第N集直接用;没有编号的杂谈型UP用投稿序号(第 count-wi 支,需完整列表)。
+    // 未看数不在这里算(见 syncAll):「比已看视频新的投稿条数」会把合集/杂谈算成没看。
+    // 投稿序号只在「整个UP都没有编号」时才和总数(=投稿数)同一口径:连载UP里已看的若是
+    // 花絮/杂谈这类无编号投稿,序号和「第N集」不是一回事,不能混着写进「看完」
     const wi = watchedBvid ? archives.findIndex(a => a.bvid === watchedBvid) : -1
     if (wi >= 0) {
-      result.unwatched = wi
-      const wm = String(archives[wi].title || '').match(/第\s*(\d{1,4})\s*[集话]/)
-      if (wm) {
-        const we = Number(wm[1])
-        if (Number.isFinite(we) && we > 0 && we < 3000) result.episode = String(we)
-      } else if (complete) {
-        result.episode = String(count - wi)
-      }
+      const we = epNo(archives[wi].title)
+      if (we != null) result.episode = String(we)
+      else if (!episodic && complete) result.episode = String(count - wi)
     }
     return result
   }
 
 // 全量同步:遍历所有条目抓取「更新至」,有变化就写回线上(路由与定时器共用)
-async function syncAll() {
+// dryRun=true 时只计算不写回(预览本次同步会改什么)
+async function syncAll(dryRun) {
   const list = await cf.listBangumi();
   const results = [];
   for (const item of (list.items || [])) {
@@ -586,18 +622,27 @@ async function syncAll() {
       if (r && r.total != null) {
         row.total = String(r.total);
         row.source = r.source;
-        row.unwatched = r.unwatched != null ? r.unwatched : null;
-        // 「看到」自动填写:仅当条目还没填且同步结果能推出时
-        const epAuto = r.episode != null && !String(item.episode || '').trim();
-        // 卡片「介绍」自动更新为最新一集的剧情简介:抓不到简介时保留原介绍
+        // 「看完」取两个进度标记里更靠后的:手填/「追平」写入的 episode,与已看链接推出的集数。
+        // 已看链接更靠后 → 自动把「看完」补到链接处;库里更靠后(如点过追平但链接没更新)→ 保留库里的
+        const epLink = r.episode != null ? Number(r.episode) : NaN;
+        const epStored = parseFloat(item.episode);
+        const epAuto = !isNaN(epLink) && (isNaN(epStored) || epLink > epStored);
+        const epNow = epAuto ? epLink : epStored;
+        // 未看 = 更新至 − 看完,与后台列表、线上追番页同一口径。
+        // 不能用「比已看视频新的投稿条数」:合集/花絮/杂谈等非正片投稿都会被算成没看
+        const totalNow = Number(row.total);
+        row.unwatched = !isNaN(totalNow) && !isNaN(epNow) ? Math.max(0, Math.round(totalNow - epNow)) : null;
+        // 卡片「介绍」自动更新为最新一集的剧情简介:抓不到简介时保留原介绍。
+        // 解析层只给「带第N集编号的连载UP」返回简介(见 buildUpResult / fromBangumiPage),
+        // 杂谈型UP的视频文案、番剧的分集小标题都不再覆盖介绍
         const descClean = String(r.latest_desc || '').replace(/\s+/g, ' ').trim().slice(0, 300);
         const newIntro = descClean || String(item.intro || '');
         row.introChanged = newIntro !== String(item.intro || '');
         row.changed = String(r.total) !== String(item.total || '') || String(r.latest_url || '') !== String(item.latest_url || '') || epAuto || row.introChanged;
-        if (row.changed) {
+        if (row.changed && !dryRun) {
           if (isUp) {
-            // UP条目:整体保存(含自动推出的「看到」与新介绍),再写最新视频信息
-            await cf.bangumiAction({ action: 'item.save', id: item.id, title: item.title, author: item.author || '', image: item.image || '', link: item.link || '', intro: newIntro, episode: epAuto ? r.episode : (item.episode || ''), total: row.total, sync_url: item.sync_url || '', watched_url: item.watched_url || '', status: item.status || '在看', category_id: item.category_id, sort: item.sort || 0 });
+            // UP条目:整体保存(含自动推出的「看完」与新介绍),再写最新视频信息
+            await cf.bangumiAction({ action: 'item.save', id: item.id, title: item.title, author: item.author || '', image: item.image || '', link: item.link || '', intro: newIntro, episode: epAuto ? String(epLink) : (item.episode || ''), total: row.total, sync_url: item.sync_url || '', watched_url: item.watched_url || '', status: item.status || '在看', category_id: item.category_id, sort: item.sort || 0 });
           }
           const payload = { action: 'item.setTotal', id: item.id, total: row.total, intro: newIntro };
           if (r.latest_title !== undefined) {

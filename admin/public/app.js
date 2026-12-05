@@ -1350,10 +1350,10 @@ function bgRender() {
         <span style="display:flex;flex-direction:column;gap:3px"><label style="font-size:11px;color:#9ca3af">作者 / UP主</label><input type="text" id="bg-f-author" placeholder="作者" style="width:120px"></span>
         <span style="display:flex;flex-direction:column;gap:3px"><label style="font-size:11px;color:#9ca3af">分类</label><select id="bg-f-cat"><option value="">未分类</option>${categories.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></span>
         <span style="display:flex;flex-direction:column;gap:3px"><label style="font-size:11px;color:#9ca3af">状态</label><select id="bg-f-status"><option>在看</option><option>想看</option><option>看完</option><option>弃</option></select></span>
-        <span style="display:flex;flex-direction:column;gap:3px"><label style="font-size:11px;color:#9ca3af">看到</label><input type="text" id="bg-f-episode" placeholder="第几集" style="width:80px"></span>
+        <span style="display:flex;flex-direction:column;gap:3px"><label style="font-size:11px;color:#9ca3af">看完</label><input type="text" id="bg-f-episode" placeholder="第几集" style="width:80px"></span>
         <span style="display:flex;flex-direction:column;gap:3px"><label style="font-size:11px;color:#9ca3af">更新至</label><input type="text" id="bg-f-total" placeholder="自动同步" style="width:90px"></span>
         <span style="display:flex;flex-direction:column;gap:3px"><label style="font-size:11px;color:#9ca3af">同步源(自动同步用)</label><input type="text" id="bg-f-syncurl" placeholder="UP主空间/搜索页链接" style="width:200px"></span>
-        <span style="display:flex;flex-direction:column;gap:3px"><label style="font-size:11px;color:#9ca3af">已看链接(算未看数)</label><input type="text" id="bg-f-watched" placeholder="看到的最新一集的视频链接" style="width:220px"></span>
+        <span style="display:flex;flex-direction:column;gap:3px"><label style="font-size:11px;color:#9ca3af">最后看完的视频链接(同步时按它推进「看完」)</label><input type="text" id="bg-f-watched" placeholder="填了的话,同步时按它更新「看完」和未看数" style="width:220px"></span>
         <span style="display:flex;flex-direction:column;gap:3px"><label style="font-size:11px;color:#9ca3af">排序</label><input type="number" id="bg-f-sort" placeholder="0" style="width:70px" value="0"></span></div>
       <div class="toolbar" style="flex-direction:column;align-items:stretch;gap:3px"><label style="font-size:11px;color:#9ca3af">封面图 URL</label><input type="text" id="bg-f-image" placeholder="封面图片地址" style="width:100%"></div>
       <div class="toolbar" style="flex-direction:column;align-items:stretch;gap:3px"><label style="font-size:11px;color:#9ca3af">链接(点卡片跳转)</label><input type="text" id="bg-f-link" placeholder="播放/详情页地址" style="width:100%"></div>
@@ -1390,7 +1390,7 @@ function bgRenderTable() {
     return `<div class="panel" style="padding:0"><table><tbody><tr><td class="empty">还没有条目,点右上角「＋ 新增条目」</td></tr></tbody></table></div>`;
   }
   return `<div class="panel" style="padding:0"><table><thead>
-      <tr><th style="width:56px">封面</th><th>标题</th><th style="width:100px">分类</th><th style="width:64px">状态</th><th style="width:60px">看到</th><th style="width:64px">更新至</th><th style="width:90px">未看</th><th style="width:150px">操作</th></tr></thead><tbody>
+      <tr><th style="width:56px">封面</th><th>标题</th><th style="width:100px">分类</th><th style="width:64px">状态</th><th style="width:60px">看完</th><th style="width:64px">更新至</th><th style="width:90px">未看</th><th style="width:150px">操作</th></tr></thead><tbody>
       ${list.length ? list.map(i => {
         const epNum = parseFloat(i.episode), totalNum = parseFloat(i.total);
         const hasNew = i.total && !isNaN(totalNum) && (isNaN(epNum) || totalNum > epNum);
@@ -1416,7 +1416,7 @@ function bgSetCat(v) { bgFilterCat = v; const el = $('#bg-table-wrap'); if (el) 
 async function bgCatchup(id) {
   const it = bgData.items.find(x => x.id === id);
   if (!it || !it.total) return;
-  if (!(await confirmBox(`把「${it.title}」的看到集数一键追平到 ${it.total} 集?`))) return;
+  if (!(await confirmBox(`把「${it.title}」的看完进度一键追平到 ${it.total} 集?`))) return;
   await api('/api/cf/bangumi/action', { json: { action: 'item.catchup', id } });
   toast(`已追平至 ${it.total} 集`, 'ok');
   await bgReload();

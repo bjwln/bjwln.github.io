@@ -184,33 +184,6 @@
   .m-card-desc { margin-bottom: 14px; }
 }
 
-/* ---------- 蓝星航线入口卡(3D 地球) ---------- */
-.m-earth-card {
-  background:
-    radial-gradient(420px 180px at 88% 40%, rgba(110, 170, 255, 0.1), transparent 70%),
-    linear-gradient(180deg, rgba(110, 170, 255, 0.04), rgba(110, 170, 255, 0.015)),
-    var(--m-card);
-}
-.m-earth-card:hover { border-color: rgba(120, 175, 255, .4); }
-.m-earth-card .m-card-tag { color: #8fb6e0; border-color: rgba(120, 175, 255, .35); }
-.m-earth-card .m-card-title { color: #9ecbff; }
-.m-btn-blue { background: linear-gradient(180deg, #bcd9ff, #93bdf2) !important; color: #1d2c42 !important; box-shadow: 0 2px 14px rgba(120, 175, 255, .16) !important; }
-.m-earth-card:hover .m-card-btn { box-shadow: 0 6px 20px rgba(120, 175, 255, .3) !important; }
-.m-earth-card .m-card-art svg { overflow: visible; }
-.m-earth-card .m-card-art .ea-orbit { fill: none; stroke: rgba(140, 190, 255, .4); stroke-width: 1.2; stroke-dasharray: 3 5; }
-.m-earth-card .m-card-art .ea-orbit2 { stroke: rgba(140, 190, 255, .22); }
-.m-earth-card .m-card-art .ea-globe { fill: rgba(16, 42, 82, .55); stroke: #7fb2e8; stroke-width: 1.6; }
-.m-earth-card .m-card-art .ea-line { fill: none; stroke: rgba(127, 178, 232, .45); stroke-width: 1; }
-.m-earth-card .m-card-art .ea-land { fill: rgba(140, 200, 255, .5); stroke: none; }
-.m-earth-card .m-card-art .ea-hub { fill: #ffd166; stroke: rgba(255, 209, 102, .5); stroke-width: 6; stroke-opacity: .3; }
-.m-earth-card .m-card-art .ea-arc { fill: none; stroke: #9ecbff; stroke-width: 1.4; stroke-linecap: round; stroke-dasharray: 40 60; animation: ea-dash 2.6s linear infinite; }
-.m-earth-card .m-card-art .ea-sat { fill: #dceeff; }
-.m-earth-card .m-card-art .ea-spin { transform-origin: 105px 75px; animation: ea-spin 26s linear infinite; }
-.m-earth-card .m-card-art .ea-sat { transform-origin: 105px 75px; animation: ea-sat 9s linear infinite; transform-box: view-box; }
-@keyframes ea-spin { to { transform: rotate(360deg); } }
-@keyframes ea-sat { from { transform: rotate(0deg) translateX(98px) rotate(0deg); } to { transform: rotate(360deg) translateX(98px) rotate(-360deg); } }
-@keyframes ea-dash { to { stroke-dashoffset: -100; } }
-
 /* ============================================================
  * 每日资讯（m-brief）—— 数据来自 /api/daily 与 Open-Meteo
  * ============================================================ */
@@ -497,11 +470,7 @@
   .mb-w-temp { font-size: 30px; }
   .mb-ai { margin-bottom: 10px; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .m-earth-card .m-card-art .ea-spin, .m-earth-card .m-card-art .ea-sat, .m-earth-card .m-card-art .ea-arc { animation: none; }
-}
-
-/* ---- 几猫港区 FPS 卡(蓝星航线同级) ---- */
+/* ---- 几猫港区 FPS 卡 ---- */
 .m-jimao-card {
   background:
     radial-gradient(420px 180px at 88% 40%, rgba(255, 158, 90, 0.08), transparent 70%),
@@ -532,4 +501,57 @@
 @keyframes jp-rain { from { transform: translateY(0); opacity: 1; } to { transform: translateY(7px); opacity: .35; } }
 @media (prefers-reduced-motion: reduce) {
   .m-jimao-card .jp-cross, .m-jimao-card .jp-rain { animation: none; }
+}
+
+/* ---- 秋日无限列车卡(The Golden Line,WebGPU 蒸汽火车;放在原蓝星航线的位置) ---- */
+.m-train-card {
+  background:
+    radial-gradient(420px 180px at 88% 40%, rgba(233, 185, 107, 0.08), transparent 70%),
+    linear-gradient(180deg, rgba(233, 185, 107, 0.04), rgba(233, 185, 107, 0.012)),
+    var(--m-card);
+}
+.m-train-card:hover { border-color: rgba(233, 185, 107, .42); }
+.m-train-card .m-card-tag { color: #eac787; border-color: rgba(233, 185, 107, .35); }
+.m-train-card .m-card-title { color: #f0d59c; }
+.m-train-card:hover .m-card-btn { box-shadow: 0 6px 20px rgba(233, 185, 107, .3) !important; }
+.m-btn-gold { background: linear-gradient(180deg, #f5dfa8, #e2b06a) !important; color: #3a2a12 !important; box-shadow: 0 2px 14px rgba(233, 185, 107, .18) !important; }
+/* 线稿沿用卡片墙的底色;车头绿、车厢红、轮与杆黄铜,和列车本身的涂装一致 */
+.m-train-card .m-card-art svg rect { fill: rgba(233, 185, 107, .05); }
+.m-train-card svg rect.tr-cabwin { fill: rgba(18, 12, 6, .45); }
+.m-train-card svg rect.tr-window { fill: #ffcf7c; stroke: none; opacity: .85; }
+.m-train-card .tr-engine, .m-train-card .tr-cabwin { stroke: #8fb38a; }
+.m-train-card .tr-coach { stroke: #c9705e; }
+.m-train-card .tr-brass, .m-train-card .tr-driver, .m-train-card .tr-wheel-sm { stroke: #c9a468; }
+.m-train-card .tr-rod { stroke: #e9c585; }
+.m-train-card .tr-spoke { stroke: #a88a58; }
+.m-train-card .tr-rail { stroke: #8a7a66; }
+.m-train-card .tr-sleepers { stroke: rgba(138, 122, 102, .55); stroke-width: 3; stroke-dasharray: 3 10; }
+.m-train-card .tr-puff { stroke: rgba(246, 236, 218, .6); stroke-width: 1.3; }
+.m-train-card .tr-sun { stroke: rgba(233, 185, 107, .85); }
+.m-train-card .tr-sun-halo { stroke: rgba(233, 185, 107, .3); stroke-dasharray: 2 5; }
+.m-train-card .tr-lamp { fill: #fff0c2; stroke: none; }
+.m-train-card .tr-lamp-halo { stroke: rgba(255, 224, 170, .5); stroke-width: 3; stroke-dasharray: 2 4; }
+/* 车轮与连杆同速转,枕木向后流,蒸汽往左上飘,车灯呼吸 */
+.m-train-card .tr-driver, .m-train-card .tr-spoke, .m-train-card .tr-puff, .m-train-card .tr-sun-halo, .m-train-card .tr-lamp-halo { transform-box: fill-box; transform-origin: center; }
+.m-train-card .tr-spoke { animation: tr-spin 2.4s linear infinite; }
+.m-train-card .tr-rod { animation: tr-rod 2.4s linear infinite; }
+.m-train-card .tr-sleepers { animation: tr-sleepers .62s linear infinite; }
+.m-train-card .tr-puff { opacity: 0; animation: tr-puff 4s linear infinite; animation-delay: calc(var(--i) * -1s); }
+.m-train-card .tr-lamp { animation: tr-lamp 3.2s ease-in-out infinite; }
+.m-train-card .tr-lamp-halo { animation: tr-spin 14s linear infinite; }
+.m-train-card .tr-sun-halo { animation: tr-spin 48s linear infinite; }
+.m-train-card .tr-train { transition: transform .5s; }
+.m-featured:hover .tr-train { transform: translateX(4px); }
+@keyframes tr-spin { to { transform: rotate(360deg); } }
+@keyframes tr-rod { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(-3px, 3px); } 50% { transform: translate(-6px, 0); } 75% { transform: translate(-3px, -3px); } }
+@keyframes tr-sleepers { to { stroke-dashoffset: 13; } }
+@keyframes tr-puff { 0% { transform: translate(0, 0) scale(.4); opacity: 0; } 12% { opacity: .7; } 100% { transform: translate(-34px, -24px) scale(3); opacity: 0; } }
+@keyframes tr-lamp { 0%, 100% { opacity: .75; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .m-train-card .tr-spoke, .m-train-card .tr-rod, .m-train-card .tr-sleepers, .m-train-card .tr-puff, .m-train-card .tr-lamp, .m-train-card .tr-lamp-halo, .m-train-card .tr-sun-halo { animation: none; }
+  .m-train-card .tr-puff { opacity: .4; }
+  .m-train-card .tr-puff:nth-child(1) { transform: translate(-6px, -4px) scale(.8); }
+  .m-train-card .tr-puff:nth-child(2) { transform: translate(-16px, -11px) scale(1.3); }
+  .m-train-card .tr-puff:nth-child(3) { transform: translate(-26px, -18px) scale(1.9); }
+  .m-train-card .tr-puff:nth-child(4) { opacity: 0; }
 }
