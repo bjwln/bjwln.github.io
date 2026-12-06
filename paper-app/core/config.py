@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import os
+import math
 from dataclasses import dataclass
-from typing import Mapping
+from typing import Any, Mapping
+from urllib.parse import urlparse
 
 
 def _env_bool(value: str | None, default: bool = False) -> bool:
@@ -60,6 +62,73 @@ class ModelConfig:
             max_tokens=min(max(max_tokens, 256), 8000),
             timeout=min(max(timeout, 10), 600),
         )
+
+
+def _number(
+    payload: Mapping[str, Any], key: str, default: float | int, cast: type
+) -> float | int:
+    raw = payload.get(key, default)
+    try:
+        return cast(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{key} 必须是数字") from exc
+
+
+def validate_model_payload(
+    payload: Mapping[str, Any],
+    current: ModelConfig | None = None,
+    default: ModelConfig | None = None,
+) -> tuple[str, ModelConfig]:
+    previous = current or default or ModelConfig(
+        base_url="",
+        model="",
+        api_key="",
+        temperature=0.1,
+        max_tokens=2200,
+        timeout=120,
+    )
+    label = str(payload.get("label", "")).strip()
+    base_url = str(payload.get("base_url", "")).strip().rstrip("/")
+    model = str(payload.get("model", "")).strip()
+    if not base_url or not model:
+        raise ValueError("接口地址和模型名称不能为空")
+    if len(base_url) > 500:
+        raise ValueError("接口地址过长")
+    if len(model) > 200:
+        raise ValueError("模型名称过长")
+    parsed = urlparse(base_url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("接口地址必须是有效的 http 或 https URL")
+    label = label or model
+    if len(label) > 80:
+        raise ValueError("显示名称不能超过 80 个字符")
+
+    api_key = previous.api_key
+    if payload.get("clear_api_key"):
+        api_key = ""
+    elif str(payload.get("api_key", "")).strip():
+        api_key = str(payload["api_key"]).strip()
+
+    try:
+        temperature = float(
+            _number(payload, "temperature", previous.temperature, float)
+        )
+        max_tokens = int(
+            _number(payload, "max_tokens", previous.max_tokens, int)
+        )
+        timeout = int(_number(payload, "timeout", previous.timeout, int))
+    except ValueError as exc:
+        raise ValueError(str(exc)) from exc
+    if not math.isfinite(temperature):
+        raise ValueError("temperature 必须是有限数字")
+    return label, ModelConfig(
+        base_url=base_url,
+        model=model,
+        api_key=api_key,
+        temperature=min(max(temperature, 0.0), 1.0),
+        max_tokens=min(max(max_tokens, 256), 8000),
+        timeout=min(max(timeout, 10), 600),
+    )
 
 
 @dataclass(frozen=True)

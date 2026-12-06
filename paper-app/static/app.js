@@ -57,7 +57,10 @@ function selectedDocumentIds() {
 }
 
 function modelSourceLabel(source) {
-  if (source === "server" || source === "preset") return "管理员预设";
+  if (source === "server" || source === "preset" || source === "admin") {
+    return "管理员模型";
+  }
+  if (source === "personal") return "我的模型";
   return "未配置模型";
 }
 
@@ -85,8 +88,17 @@ function renderModelSettings(data) {
   state.modelSettings = data;
   const current = document.getElementById("model-current");
   const presets = Array.isArray(data.presets) ? data.presets : [];
-  const selected = presets.find((preset) => preset.id === data.selected_preset_id);
-  const selectedLabel = String(selected?.label || "").trim();
+  const personalModels = Array.isArray(data.personal_models)
+    ? data.personal_models
+    : [];
+  const selectedAdmin = data.selected_model_source === "admin"
+    ? presets.find((preset) => preset.id === data.selected_model_id)
+    : null;
+  const selectedPersonal = data.selected_model_source === "personal"
+    ? personalModels.find((model) => model.id === data.selected_model_id)
+    : null;
+  const selected = selectedPersonal || selectedAdmin;
+  const selectedLabel = String(selected?.label || selected?.model || "").trim();
   const name = String(data.model_name || "").trim();
   if (!data.model_configured) {
     current.textContent = selectedLabel
@@ -95,23 +107,87 @@ function renderModelSettings(data) {
     current.className = "notice warning";
   } else {
     current.textContent = selectedLabel
-      ? `当前使用：${selectedLabel} · ${name || "已配置"}`
+      ? `当前使用：${selectedLabel} · ${name || "已配置"}（${modelSourceLabel(data.selected_model_source)}）`
       : `当前模型：${name || "已配置"}`;
     current.className = "notice";
   }
 
   const select = document.getElementById("model-preset-select");
   select.replaceChildren();
-  presets.forEach((preset) => {
+  const saveButton = document.getElementById("save-model-settings");
+  if (!presets.length) {
     const option = document.createElement("option");
-    option.value = String(preset.id || "");
-    option.textContent = preset.configured
-      ? `${preset.label || preset.id} · ${preset.model_name || "已配置"}`
-      : `${preset.label || preset.id} · 未配置`;
-    option.selected = preset.id === data.selected_preset_id;
+    option.value = "";
+    option.textContent = "暂无管理员模型";
+    option.disabled = true;
+    option.selected = true;
     select.append(option);
-  });
+    select.disabled = true;
+    saveButton.disabled = true;
+  } else {
+    select.disabled = false;
+    if (data.selected_model_source !== "admin") {
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = "选择管理员模型";
+      option.disabled = true;
+      option.selected = true;
+      select.append(option);
+    }
+    presets.forEach((preset) => {
+      const option = document.createElement("option");
+      option.value = String(preset.id || "");
+      option.textContent = preset.configured
+        ? `${preset.label || preset.id} · ${preset.model_name || "已配置"}`
+        : `${preset.label || preset.id} · 未配置`;
+      option.disabled = !preset.configured;
+      option.selected = preset.id === data.selected_preset_id;
+      select.append(option);
+    });
+    saveButton.disabled = !select.value;
+  }
+
+  renderPersonalModels(data, personalModels);
   renderModelBadge(data);
+}
+
+function renderPersonalModels(data, models) {
+  const list = document.getElementById("personal-model-list");
+  document.getElementById("personal-model-count").textContent = `${models.length} 个`;
+  if (!models.length) {
+    list.innerHTML = '<p class="personal-model-empty">还没有个人模型。填写下方表单即可添加并启用。</p>';
+    return;
+  }
+  list.innerHTML = models.map((model) => {
+    const selected = data.selected_model_source === "personal"
+      && data.selected_model_id === model.id;
+    const modelId = escapeHtml(model.id);
+    const keyStatus = model.has_api_key ? "已保存 API Key" : "未设置 API Key";
+    return `
+      <article class="personal-model-card${selected ? " selected" : ""}">
+        <div class="personal-model-card-head">
+          <strong>${escapeHtml(model.label || model.model)}</strong>
+          <span class="badge ${selected ? "online" : "neutral"}">${selected ? "使用中" : "个人模型"}</span>
+        </div>
+        <div class="personal-model-card-meta">
+          <span>模型：<code>${escapeHtml(model.model)}</code></span>
+          <span>接口：<code>${escapeHtml(model.base_url)}</code></span>
+          <span>${keyStatus} · Temperature ${escapeHtml(model.temperature)} · Max Tokens ${escapeHtml(model.max_tokens)}</span>
+        </div>
+        <div class="personal-model-card-actions">
+          <button type="button" data-model-action="select" data-model-id="${modelId}" ${selected ? "disabled" : ""}>${selected ? "使用中" : "应用此模型"}</button>
+          <button type="button" data-model-action="edit" data-model-id="${modelId}">编辑</button>
+          <button type="button" class="danger" data-model-action="delete" data-model-id="${modelId}">删除</button>
+        </div>
+      </article>
+    `;
+  }).join("");
+}
+
+function syncAdminModelSaveButton() {
+  const select = document.getElementById("model-preset-select");
+  const saveButton = document.getElementById("save-model-settings");
+  saveButton.disabled = select.disabled || !select.value;
 }
 
 async function loadModelSettings() {
@@ -135,7 +211,7 @@ async function saveModelSettings(event) {
   try {
     const data = await api("/api/model-settings", {
       method: "PUT",
-      body: JSON.stringify({ preset_id: presetId }),
+      body: JSON.stringify({ source: "admin", preset_id: presetId }),
     });
     state.session = { ...state.session, ...data };
     renderModelSettings(data);
@@ -143,8 +219,166 @@ async function saveModelSettings(event) {
   } catch (error) {
     setMessage("model-message", error.message, "error");
   } finally {
+    if (button.isConnected) syncAdminModelSaveButton();
+  }
+}
+
+function resetPersonalModelForm() {
+  const form = document.getElementById("personal-model-form");
+  form.reset();
+  document.getElementById("personal-model-id").value = "";
+  document.getElementById("personal-model-label").value = "";
+  document.getElementById("personal-model-name").value = "";
+  document.getElementById("personal-model-base-url").value = "";
+  document.getElementById("personal-model-api-key").value = "";
+  document.getElementById("personal-model-api-key").placeholder = "可选，不使用鉴权时留空";
+  document.getElementById("personal-model-clear-key").checked = false;
+  document.getElementById("personal-clear-key-row").hidden = true;
+  document.getElementById("personal-model-temperature").value = "0.1";
+  document.getElementById("personal-model-max-tokens").value = "2200";
+  document.getElementById("personal-model-timeout").value = "120";
+  document.getElementById("personal-model-form-title").textContent = "添加个人模型";
+  document.getElementById("personal-model-submit").textContent = "添加并启用";
+  document.getElementById("personal-model-key-hint").textContent = "API Key 只保存在你的独立模型库中。";
+  document.getElementById("cancel-personal-model-edit").hidden = true;
+}
+
+function fillPersonalModelForm(model) {
+  resetPersonalModelForm();
+  document.getElementById("personal-model-id").value = String(model.id || "");
+  document.getElementById("personal-model-label").value = String(model.label || "");
+  document.getElementById("personal-model-name").value = String(model.model || "");
+  document.getElementById("personal-model-base-url").value = String(model.base_url || "");
+  document.getElementById("personal-model-temperature").value = String(model.temperature ?? 0.1);
+  document.getElementById("personal-model-max-tokens").value = String(model.max_tokens ?? 2200);
+  document.getElementById("personal-model-timeout").value = String(model.timeout ?? 120);
+  document.getElementById("personal-model-form-title").textContent = "编辑个人模型";
+  document.getElementById("personal-model-submit").textContent = "保存修改";
+  document.getElementById("personal-model-api-key").placeholder = "留空表示保留旧 Key";
+  document.getElementById("personal-model-clear-key").checked = false;
+  document.getElementById("personal-clear-key-row").hidden = false;
+  document.getElementById("personal-model-key-hint").textContent = model.has_api_key
+    ? "已保存 API Key。留空会保留原值，勾选下方选项可以清除。"
+    : "当前未设置 API Key。";
+  document.getElementById("cancel-personal-model-edit").hidden = false;
+  document.getElementById("personal-model-form").scrollIntoView({
+    behavior: "smooth",
+    block: "start",
+  });
+}
+
+function personalModelPayload() {
+  return {
+    label: document.getElementById("personal-model-label").value.trim(),
+    model: document.getElementById("personal-model-name").value.trim(),
+    base_url: document.getElementById("personal-model-base-url").value.trim(),
+    api_key: document.getElementById("personal-model-api-key").value,
+    clear_api_key: document.getElementById("personal-model-clear-key").checked,
+    temperature: document.getElementById("personal-model-temperature").value,
+    max_tokens: document.getElementById("personal-model-max-tokens").value,
+    timeout: document.getElementById("personal-model-timeout").value,
+  };
+}
+
+async function submitPersonalModel(event) {
+  event.preventDefault();
+  const presetId = document.getElementById("personal-model-id").value.trim();
+  const button = document.getElementById("personal-model-submit");
+  button.disabled = true;
+  setMessage("model-message", presetId ? "正在保存个人模型..." : "正在添加个人模型...");
+  try {
+    const data = await api(
+      presetId ? `/api/models/${encodeURIComponent(presetId)}` : "/api/models",
+      {
+        method: presetId ? "PUT" : "POST",
+        body: JSON.stringify(personalModelPayload()),
+      }
+    );
+    state.session = { ...state.session, ...data };
+    renderModelSettings(data);
+    renderModelBadge(state.session);
+    resetPersonalModelForm();
+    setMessage(
+      "model-message",
+      presetId ? "个人模型已更新。" : "个人模型已添加并启用。",
+      "success"
+    );
+  } catch (error) {
+    setMessage("model-message", error.message, "error");
+  } finally {
     button.disabled = false;
   }
+}
+
+async function selectPersonalModel(presetId, button) {
+  if (!presetId) return;
+  button.disabled = true;
+  setMessage("model-message", "正在切换模型...");
+  try {
+    const data = await api("/api/model-settings", {
+      method: "PUT",
+      body: JSON.stringify({ source: "personal", preset_id: presetId }),
+    });
+    state.session = { ...state.session, ...data };
+    renderModelSettings(data);
+    renderModelBadge(state.session);
+    setMessage("model-message", "已应用个人模型。", "success");
+  } catch (error) {
+    setMessage("model-message", error.message, "error");
+    button.disabled = false;
+  }
+}
+
+function editPersonalModel(presetId) {
+  const models = Array.isArray(state.modelSettings.personal_models)
+    ? state.modelSettings.personal_models
+    : [];
+  const model = models.find((item) => item.id === presetId);
+  if (!model) {
+    setMessage("model-message", "个人模型不存在，请刷新页面。", "error");
+    return;
+  }
+  fillPersonalModelForm(model);
+  setMessage("model-message", "");
+}
+
+async function deletePersonalModel(presetId, button) {
+  const models = Array.isArray(state.modelSettings.personal_models)
+    ? state.modelSettings.personal_models
+    : [];
+  const model = models.find((item) => item.id === presetId);
+  if (!model) {
+    setMessage("model-message", "个人模型不存在，请刷新页面。", "error");
+    return;
+  }
+  if (!window.confirm(`确定删除“${model.label || model.model}”吗？`)) return;
+  button.disabled = true;
+  setMessage("model-message", "正在删除个人模型...");
+  try {
+    const data = await api(`/api/models/${encodeURIComponent(presetId)}`, {
+      method: "DELETE",
+    });
+    state.session = { ...state.session, ...data };
+    renderModelSettings(data);
+    renderModelBadge(state.session);
+    if (document.getElementById("personal-model-id").value === presetId) {
+      resetPersonalModelForm();
+    }
+    setMessage("model-message", "个人模型已删除。", "success");
+  } catch (error) {
+    setMessage("model-message", error.message, "error");
+    button.disabled = false;
+  }
+}
+
+function handlePersonalModelListClick(event) {
+  const button = event.target.closest("[data-model-action]");
+  if (!button) return;
+  const presetId = button.dataset.modelId || "";
+  const action = button.dataset.modelAction;
+  if (action === "select") selectPersonalModel(presetId, button);
+  if (action === "edit") editPersonalModel(presetId);
+  if (action === "delete") deletePersonalModel(presetId, button);
 }
 
 async function loadDocuments() {
@@ -792,6 +1026,13 @@ document.getElementById("export-summary").addEventListener("click", exportSummar
 document.getElementById("export-rag").addEventListener("click", exportRag);
 document.getElementById("export-screening").addEventListener("click", exportScreening);
 document.getElementById("model-settings-form").addEventListener("submit", saveModelSettings);
+document.getElementById("model-preset-select").addEventListener("change", syncAdminModelSaveButton);
+document.getElementById("personal-model-form").addEventListener("submit", submitPersonalModel);
+document.getElementById("cancel-personal-model-edit").addEventListener("click", () => {
+  resetPersonalModelForm();
+  setMessage("model-message", "");
+});
+document.getElementById("personal-model-list").addEventListener("click", handlePersonalModelListClick);
 
 loadSession();
 loadDocuments();

@@ -5,10 +5,14 @@ const accountSearch = document.getElementById("account-search");
 const accountDialog = document.getElementById("account-dialog");
 const accountForm = document.getElementById("account-form");
 const deleteDialog = document.getElementById("delete-dialog");
-const modelPresetForms = document.querySelectorAll(".model-preset-form");
+const modelForm = document.getElementById("model-form");
+const modelList = document.getElementById("model-list");
+const modelDeleteDialog = document.getElementById("model-delete-dialog");
 
 let users = [];
+let models = [];
 let pendingDelete = null;
+let pendingModelDelete = null;
 
 function showMessage(text, type = "success") {
   message.textContent = text;
@@ -251,49 +255,80 @@ async function toggleUser(username) {
   }
 }
 
-function presetCard(presetId) {
-  return document.querySelector(`[data-preset-card="${presetId}"]`);
+function modelActionButton(label, action, modelId, danger = false) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  button.dataset.modelAction = action;
+  button.dataset.modelId = modelId;
+  if (danger) button.className = "danger";
+  return button;
 }
 
-function presetField(card, field) {
-  return card.querySelector(`[data-field="${field}"]`);
-}
+function modelRow(model) {
+  const row = document.createElement("article");
+  row.className = "model-list-row";
 
-function setPresetEnabled(card, enabled) {
-  presetField(card, "enabled").checked = enabled;
-  ["base_url", "model", "api_key", "clear_api_key"].forEach((field) => {
-    presetField(card, field).disabled = !enabled;
-  });
-}
+  const identity = document.createElement("div");
+  identity.className = "model-list-identity";
+  const heading = document.createElement("div");
+  heading.className = "model-list-name";
+  const label = document.createElement("strong");
+  label.textContent = model.label || model.model;
+  const state = document.createElement("span");
+  state.className = "model-status online";
+  state.textContent = "可用";
+  heading.append(label, state);
+  const modelName = document.createElement("p");
+  modelName.textContent = model.model;
+  identity.append(heading, modelName);
 
-function renderPreset(preset) {
-  const card = presetCard(preset.id);
-  if (!card) return;
-  const enabled = Boolean(preset.base_url && preset.model);
-  setPresetEnabled(card, enabled);
-  presetField(card, "base_url").value = preset.base_url || "";
-  presetField(card, "model").value = preset.model || "";
-  presetField(card, "api_key").value = "";
-  presetField(card, "clear_api_key").checked = false;
+  const connection = document.createElement("div");
+  connection.className = "model-list-connection";
+  const addressLabel = document.createElement("span");
+  addressLabel.textContent = "接口地址";
+  const address = document.createElement("code");
+  address.textContent = model.base_url;
+  address.title = model.base_url;
+  const secret = document.createElement("small");
+  secret.textContent = `API Key：${model.has_api_key ? "已保存" : "未配置"}`;
+  connection.append(addressLabel, address, secret);
 
-  const status = card.querySelector("[data-preset-status]");
-  status.className = `model-status ${enabled ? "online" : "offline"}`;
-  status.textContent = enabled ? "已配置" : "未配置";
-  card.querySelector("[data-secret-state]").textContent =
-    `API Key 状态：${preset.has_api_key ? "已保存" : "未配置"}`;
+  const actions = document.createElement("div");
+  actions.className = "model-list-actions";
+  actions.append(
+    modelActionButton("编辑", "edit", model.id),
+    modelActionButton("删除", "delete", model.id, true)
+  );
+  row.append(identity, connection, actions);
+  return row;
 }
 
 function renderModels(presets) {
-  presets.forEach(renderPreset);
-  const configured = presets.filter(
-    (preset) => preset.base_url && preset.model
-  ).length;
+  models = Array.isArray(presets) ? presets : [];
+  modelList.replaceChildren();
+  document.getElementById("model-list-count").textContent =
+    `${models.length} 个`;
   const status = document.getElementById("model-status");
-  status.className = `model-status ${configured ? "online" : "offline"}`;
-  status.textContent = `${configured} 套可用`;
-  document.getElementById("model-nav-state").textContent = configured
-    ? `${configured} 套可用`
+  status.className = `model-status ${models.length ? "online" : "offline"}`;
+  status.textContent = models.length
+    ? `${models.length} 套可用`
+    : "0 套可用";
+  document.getElementById("model-nav-state").textContent = models.length
+    ? `${models.length} 套可用`
     : "未配置";
+  document.getElementById("model-form-state").textContent = models.length
+    ? `已保存 ${models.length} 个模型`
+    : "尚未添加模型";
+
+  if (!models.length) {
+    const empty = document.createElement("p");
+    empty.className = "model-list-empty";
+    empty.textContent = "还没有添加模型。";
+    modelList.append(empty);
+    return;
+  }
+  models.forEach((model) => modelList.append(modelRow(model)));
 }
 
 async function loadModels() {
@@ -301,41 +336,126 @@ async function loadModels() {
   renderModels(data.presets || []);
 }
 
-async function savePreset(event) {
+function setModelFormError(text = "") {
+  document.getElementById("model-form-error").textContent = text;
+}
+
+function resetModelForm() {
+  modelForm.reset();
+  document.getElementById("model-id").value = "";
+  document.getElementById("model-temperature").value = "0.1";
+  document.getElementById("model-max-tokens").value = "2200";
+  document.getElementById("model-timeout").value = "120";
+  document.getElementById("model-form-title").textContent = "添加模型";
+  document.getElementById("model-submit").textContent = "添加模型";
+  document.getElementById("cancel-model-edit").hidden = true;
+  document.getElementById("clear-model-key-row").hidden = true;
+  document.getElementById("model-key-hint").textContent =
+    "API Key 将只保存在服务器端。";
+  setModelFormError();
+}
+
+function editModel(modelId) {
+  const model = models.find((item) => item.id === modelId);
+  if (!model) return;
+  document.getElementById("model-id").value = model.id;
+  document.getElementById("model-label").value = model.label || "";
+  document.getElementById("model-name").value = model.model || "";
+  document.getElementById("model-base-url").value = model.base_url || "";
+  document.getElementById("model-api-key").value = "";
+  document.getElementById("model-temperature").value =
+    String(model.temperature ?? 0.1);
+  document.getElementById("model-max-tokens").value =
+    String(model.max_tokens ?? 2200);
+  document.getElementById("model-timeout").value =
+    String(model.timeout ?? 120);
+  document.getElementById("clear-model-key").checked = false;
+  document.getElementById("clear-model-key-row").hidden = false;
+  document.getElementById("model-form-title").textContent = "编辑模型";
+  document.getElementById("model-submit").textContent = "保存修改";
+  document.getElementById("cancel-model-edit").hidden = false;
+  document.getElementById("model-key-hint").textContent = model.has_api_key
+    ? "API Key 已保存；留空表示保持不变。"
+    : "该模型尚未保存 API Key。";
+  setModelFormError();
+  document.querySelector(".model-form-section").scrollIntoView({
+    behavior: "smooth",
+    block: "start",
+  });
+}
+
+async function saveModel(event) {
   event.preventDefault();
   clearMessage();
-  const form = event.currentTarget;
-  const presetId = form.dataset.presetId;
-  const card = presetCard(presetId);
+  setModelFormError();
+  const modelId = document.getElementById("model-id").value;
   const payload = {
-    enabled: presetField(card, "enabled").checked,
-    base_url: presetField(card, "base_url").value.trim(),
-    model: presetField(card, "model").value.trim(),
-    api_key: presetField(card, "api_key").value,
-    clear_api_key: presetField(card, "clear_api_key").checked,
+    label: document.getElementById("model-label").value.trim(),
+    model: document.getElementById("model-name").value.trim(),
+    base_url: document.getElementById("model-base-url").value.trim(),
+    api_key: document.getElementById("model-api-key").value,
+    clear_api_key: document.getElementById("clear-model-key").checked,
+    temperature: Number(document.getElementById("model-temperature").value),
+    max_tokens: Number(document.getElementById("model-max-tokens").value),
+    timeout: Number(document.getElementById("model-timeout").value),
   };
-  const button = form.querySelector('button[type="submit"]');
+  const button = document.getElementById("model-submit");
   button.disabled = true;
   try {
-    const data = await api(`/management/api/models/${encodeURIComponent(presetId)}`, {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    });
-    renderPreset(data.preset);
-    const presets = Array.from(document.querySelectorAll("[data-preset-card]"))
-      .map((item) => {
-        const model = presetField(item, "model").value.trim();
-        const baseUrl = presetField(item, "base_url").value.trim();
-        return { base_url: baseUrl, model };
-      });
-    renderModels(presets);
+    const data = await api(
+      modelId
+        ? `/management/api/models/${encodeURIComponent(modelId)}`
+        : "/management/api/models",
+      {
+        method: modelId ? "PUT" : "POST",
+        body: JSON.stringify(payload),
+      }
+    );
+    await loadModels();
+    resetModelForm();
     showMessage(
-      data.preset.base_url
-        ? `${data.preset.label}配置已保存`
-        : `${data.preset.label}已关闭`
+      modelId
+        ? `模型“${data.preset.label}”已更新`
+        : `模型“${data.preset.label}”已添加`
     );
   } catch (requestError) {
-    showMessage(requestError.message, "error");
+    setModelFormError(requestError.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function askDeleteModel(modelId) {
+  const model = models.find((item) => item.id === modelId);
+  if (!model) return;
+  pendingModelDelete = model;
+  document.getElementById("model-delete-description").textContent =
+    `将删除模型“${model.label}”。仍选择该模型的学生会自动回退到其他可用模型。`;
+  document.getElementById("model-delete-error").textContent = "";
+  modelDeleteDialog.showModal();
+}
+
+async function confirmDeleteModel() {
+  if (!pendingModelDelete) return;
+  const error = document.getElementById("model-delete-error");
+  error.textContent = "";
+  const button = document.getElementById("confirm-model-delete");
+  button.disabled = true;
+  try {
+    await api(
+      `/management/api/models/${encodeURIComponent(pendingModelDelete.id)}`,
+      { method: "DELETE" }
+    );
+    const deletedLabel = pendingModelDelete.label;
+    if (document.getElementById("model-id").value === pendingModelDelete.id) {
+      resetModelForm();
+    }
+    pendingModelDelete = null;
+    modelDeleteDialog.close();
+    await loadModels();
+    showMessage(`模型“${deletedLabel}”已删除`);
+  } catch (requestError) {
+    error.textContent = requestError.message;
   } finally {
     button.disabled = false;
   }
@@ -380,13 +500,19 @@ rows.addEventListener("click", (event) => {
 accountSearch.addEventListener("input", renderUsers);
 accountForm.addEventListener("submit", saveAccount);
 document.getElementById("confirm-delete").addEventListener("click", confirmDelete);
-modelPresetForms.forEach((form) => {
-  const card = presetCard(form.dataset.presetId);
-  presetField(card, "enabled").addEventListener("change", (event) => {
-    setPresetEnabled(card, event.target.checked);
-  });
-  form.addEventListener("submit", savePreset);
+modelForm.addEventListener("submit", saveModel);
+document.getElementById("cancel-model-edit").addEventListener("click", resetModelForm);
+modelList.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-model-action]");
+  if (!button) return;
+  if (button.dataset.modelAction === "edit") editModel(button.dataset.modelId);
+  if (button.dataset.modelAction === "delete") {
+    askDeleteModel(button.dataset.modelId);
+  }
 });
+document
+  .getElementById("confirm-model-delete")
+  .addEventListener("click", confirmDeleteModel);
 
 Promise.all([loadUsers(), loadModels()])
   .then(() => {

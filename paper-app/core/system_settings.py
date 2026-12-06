@@ -3,17 +3,11 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import uuid
 from pathlib import Path
 from typing import Any
 
 from .config import ModelConfig, ModelPreset
-
-
-PRESET_DEFINITIONS = (
-    ("lab", "实验室模型"),
-    ("glm", "免费 GLM"),
-)
-PRESET_LABELS = dict(PRESET_DEFINITIONS)
 
 
 class ModelPresetStore:
@@ -82,14 +76,16 @@ class ModelPresetStore:
             if presets is None:
                 raw_legacy = self._read_setting(connection, "model_config")
                 legacy = self._parse_config(raw_legacy, self.default)
-                presets = self._default_presets(legacy)
+                presets = self._initial_presets(legacy)
                 self._write_presets(connection, presets)
             else:
-                complete = self._complete_presets(presets)
-                if [item.to_admin_dict() for item in complete] != [
+                normalized = [
+                    preset for preset in presets if preset.configured
+                ]
+                if [item.to_admin_dict() for item in normalized] != [
                     item.to_admin_dict() for item in presets
                 ]:
-                    self._write_presets(connection, complete)
+                    self._write_presets(connection, normalized)
         try:
             os.chmod(self.database_path, 0o600)
         except OSError:
@@ -130,25 +126,10 @@ class ModelPresetStore:
         except (TypeError, ValueError, json.JSONDecodeError):
             return fallback
 
-    def _empty_config(self, template: ModelConfig) -> ModelConfig:
-        return ModelConfig(
-            base_url="",
-            model="",
-            api_key="",
-            temperature=template.temperature,
-            max_tokens=template.max_tokens,
-            timeout=template.timeout,
-        )
-
-    def _default_presets(self, legacy: ModelConfig) -> list[ModelPreset]:
-        return [
-            ModelPreset("lab", PRESET_LABELS["lab"], legacy),
-            ModelPreset(
-                "glm",
-                PRESET_LABELS["glm"],
-                self._empty_config(self.default),
-            ),
-        ]
+    def _initial_presets(self, legacy: ModelConfig) -> list[ModelPreset]:
+        if not legacy.configured:
+            return []
+        return [ModelPreset("lab", legacy.model, legacy)]
 
     def _preset_from_value(
         self, preset_id: str, value: Any
@@ -171,11 +152,8 @@ class ModelPresetStore:
             ),
             fallback,
         )
-        return ModelPreset(
-            preset_id,
-            PRESET_LABELS[preset_id],
-            config,
-        )
+        label = str(value.get("label", "")).strip() or config.model
+        return ModelPreset(preset_id, label, config)
 
     def _parse_presets(self, raw: str | None) -> list[ModelPreset] | None:
         if not raw:
@@ -199,39 +177,20 @@ class ModelPresetStore:
             if not isinstance(value, dict):
                 continue
             preset_id = str(value.get("id", "")).strip()
-            if preset_id not in PRESET_LABELS or preset_id in parsed:
+            if not preset_id or preset_id in parsed:
                 continue
             preset = self._preset_from_value(preset_id, value)
             if preset is not None:
                 parsed[preset_id] = preset
-        return [
-            parsed[preset_id]
-            for preset_id, _label in PRESET_DEFINITIONS
-            if preset_id in parsed
-        ]
-
-    def _complete_presets(self, presets: list[ModelPreset]) -> list[ModelPreset]:
-        by_id = {preset.preset_id: preset for preset in presets}
-        completed = []
-        for preset_id, label in PRESET_DEFINITIONS:
-            preset = by_id.get(preset_id)
-            if preset is None:
-                config = (
-                    self.default
-                    if preset_id == "lab"
-                    else self._empty_config(self.default)
-                )
-                preset = ModelPreset(preset_id, label, config)
-            completed.append(ModelPreset(preset_id, label, preset.config))
-        return completed
+        return list(parsed.values())
 
     def load_presets(self) -> list[ModelPreset]:
         with self._connect() as connection:
             raw = self._read_setting(connection, "model_presets")
         presets = self._parse_presets(raw)
         if presets is None:
-            return self._default_presets(self.default)
-        return self._complete_presets(presets)
+            return self._initial_presets(self.default)
+        return [preset for preset in presets if preset.configured]
 
     def get_preset(self, preset_id: str) -> ModelPreset | None:
         return next(
@@ -244,25 +203,50 @@ class ModelPresetStore:
         )
 
     def save_preset(self, preset: ModelPreset) -> None:
-        if preset.preset_id not in PRESET_LABELS:
-            raise ValueError("未知模型预设")
-        presets = [
-            preset
-            if current.preset_id == preset.preset_id
-            else current
-            for current in self.load_presets()
-        ]
+        if not preset.preset_id or not preset.configured:
+            raise ValueError("模型配置不完整")
+        presets = self.load_presets()
+        replaced = False
+        for index, current in enumerate(presets):
+            if current.preset_id == preset.preset_id:
+                presets[index] = preset
+                replaced = True
+                break
+        if not replaced:
+            presets.append(preset)
         with self._connect() as connection:
             self._write_presets(connection, presets)
 
-    # Compatibility helpers for the former single-model integration.
-    def load(self) -> ModelConfig:
-        preset = self.get_preset("lab")
-        if preset is None:
-            return self.default
-        return preset.config
-
-    def save(self, config: ModelConfig) -> None:
-        self.save_preset(
-            ModelPreset("lab", PRESET_LABELS["lab"], config)
+    def create_preset(
+        self, config: ModelConfig, label: str | None = None
+    ) -> ModelPreset:
+        if not config.configured:
+            raise ValueError("模型配置不完整")
+        preset_id = uuid.uuid4().hex[:12]
+        preset = ModelPreset(
+            preset_id,
+            str(label or "").strip() or config.model,
+            config,
         )
+        self.save_preset(preset)
+        return preset
+
+    def delete_preset(self, preset_id: str) -> bool:
+        presets = self.load_presets()
+        remaining = [
+            preset
+            for preset in presets
+            if preset.preset_id != preset_id
+        ]
+        if len(remaining) == len(presets):
+            return False
+        with self._connect() as connection:
+            self._write_presets(connection, remaining)
+        return True
+
+    # Compatibility helper for the runtime model snapshot.
+    def load(self) -> ModelConfig:
+        presets = self.load_presets()
+        if presets:
+            return presets[0].config
+        return self.default

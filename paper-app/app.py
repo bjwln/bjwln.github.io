@@ -28,7 +28,11 @@ from flask import (
 )
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from core.config import ModelConfig, app_settings
+from core.config import (
+    ModelConfig,
+    app_settings,
+    validate_model_payload,
+)
 from core.llm import MissingAPIKeyError, chat_json
 from core.management import management_bp
 from core.prompts import (
@@ -47,9 +51,14 @@ from core.rag import (
 from core.storage import DocumentStore
 from core.system_settings import ModelPresetStore
 from core.user_model_settings import (
+    create_personal_model,
+    delete_personal_model,
     effective_model_state,
     model_settings_state,
-    save_selected_preset,
+    personal_model_dict,
+    save_selected_model,
+    update_personal_model,
+    user_model_preference_store,
 )
 from core.users import UserStore
 
@@ -495,17 +504,80 @@ def save_model_settings():
         "api_key",
         "clear_api_key",
         "use_default",
+        "label",
+        "temperature",
+        "max_tokens",
+        "timeout",
     }.intersection(payload)
     if forbidden:
-        return jsonify({"error": "学生只能选择模型预设，不能修改连接信息"}), 400
+        return jsonify({"error": "选择模型时不能修改连接信息"}), 400
     preset_id = str(payload.get("preset_id", "")).strip()
     if not preset_id:
         return jsonify({"error": "请选择模型预设"}), 400
+    source = str(payload.get("source", "admin")).strip() or "admin"
     try:
-        state = save_selected_preset(g.user["id"], preset_id)
+        state = save_selected_model(g.user["id"], source, preset_id)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     return jsonify(state)
+
+
+@bp.get("/api/models")
+def list_personal_models():
+    state = model_settings_state()
+    return jsonify(
+        {
+            "personal_models": state["personal_models"],
+            "selected_model_source": state["selected_model_source"],
+            "selected_model_id": state["selected_model_id"],
+        }
+    )
+
+
+@bp.post("/api/models")
+def create_user_model():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "请求格式错误"}), 400
+    try:
+        label, config = validate_model_payload(payload)
+        preset = create_personal_model(g.user["id"], label, config)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify(
+        {"preset": personal_model_dict(preset), **model_settings_state()}
+    ), 201
+
+
+@bp.put("/api/models/<preset_id>")
+def update_user_model(preset_id: str):
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "请求格式错误"}), 400
+    current = user_model_preference_store(
+        g.user["id"]
+    ).get_personal_model(preset_id)
+    if current is None:
+        return jsonify({"error": "个人模型不存在"}), 404
+    try:
+        label, config = validate_model_payload(payload, current.config)
+        preset = update_personal_model(
+            g.user["id"], preset_id, label, config
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    if preset is None:
+        return jsonify({"error": "个人模型不存在"}), 404
+    return jsonify(
+        {"preset": personal_model_dict(preset), **model_settings_state()}
+    )
+
+
+@bp.delete("/api/models/<preset_id>")
+def delete_user_model(preset_id: str):
+    if not delete_personal_model(g.user["id"], preset_id):
+        return jsonify({"error": "个人模型不存在"}), 404
+    return jsonify({"status": "deleted", **model_settings_state()})
 
 
 @bp.get("/api/documents")

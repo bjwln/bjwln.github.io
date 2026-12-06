@@ -305,6 +305,116 @@ button:focus {
   margin-top: 18px;
 }
 
+.model-block {
+  margin-top: 24px;
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+
+.model-block-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.model-block-head h3 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.model-block-head p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.personal-model-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.personal-model-card {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 14px;
+  background: #f9fbfc;
+}
+
+.personal-model-card.selected {
+  border-color: var(--teal);
+  background: var(--teal-soft);
+}
+
+.personal-model-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.personal-model-card-head strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.personal-model-card-meta {
+  display: grid;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.personal-model-card-meta code {
+  color: #36434c;
+  overflow-wrap: anywhere;
+}
+
+.personal-model-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.personal-model-card-actions button {
+  min-height: 34px;
+  padding: 6px 12px;
+}
+
+.personal-model-empty {
+  margin: 14px 0 0;
+  padding: 16px;
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.personal-model-form {
+  display: grid;
+  gap: 14px;
+  margin-top: 14px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #f9fbfc;
+}
+
+.model-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(180px, 1fr));
+  gap: 14px;
+}
+
+.model-form-wide {
+  grid-column: 1 / -1;
+}
+
 .model-preset-field,
 .model-key-field,
 .model-actions {
@@ -328,6 +438,20 @@ button:focus {
   width: 18px;
   height: 18px;
   margin: 0;
+}
+
+.checkbox-row.model-key-clear {
+  align-self: end;
+  min-height: 40px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.small {
+  color: var(--muted);
+  font-size: 12px;
 }
 
 button:disabled {
@@ -628,10 +752,16 @@ input[type="checkbox"] {
 @media (max-width: 900px) {
   .settings-grid,
   .model-settings-form,
+  .personal-model-list,
+  .model-form-grid,
   .screening-grid,
   .export-grid,
   .definition-grid {
     grid-template-columns: 1fr;
+  }
+
+  .model-form-wide {
+    grid-column: auto;
   }
 
   .panel-head {

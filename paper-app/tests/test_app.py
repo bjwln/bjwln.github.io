@@ -9,8 +9,9 @@ import pytest
 import requests
 
 import app as app_module
-from core.config import ModelConfig, ModelPreset
+from core.config import ModelConfig
 from core.llm import chat_json
+from core.user_model_settings import user_model_preference_store
 
 
 PASSWORD = "student-pass-123"
@@ -214,7 +215,7 @@ def test_model_secret_is_never_returned_to_client(tmp_path: Path):
         assert secret not in json.dumps(dict(response.headers), ensure_ascii=False)
 
 
-def test_default_presets_and_legacy_config_migration(tmp_path: Path):
+def test_legacy_config_migrates_to_single_model(tmp_path: Path):
     data_dir = tmp_path / "migration"
     data_dir.mkdir()
     with sqlite3.connect(data_dir / "system.db") as connection:
@@ -262,18 +263,17 @@ def test_default_presets_and_legacy_config_migration(tmp_path: Path):
     )
 
     presets = paper_app.extensions["paper_model_store"].load_presets()
-    assert [preset.preset_id for preset in presets] == ["lab", "glm"]
-    assert [preset.label for preset in presets] == ["实验室模型", "免费 GLM"]
+    assert [preset.preset_id for preset in presets] == ["lab"]
+    assert [preset.label for preset in presets] == ["legacy-model"]
     assert presets[0].config.base_url == "http://legacy.private/v1"
     assert presets[0].config.model == "legacy-model"
     assert presets[0].config.api_key == "legacy-secret"
     assert presets[0].config.temperature == 0.3
     assert presets[0].config.max_tokens == 1234
     assert presets[0].config.timeout == 90
-    assert presets[1].configured is False
 
 
-def test_student_can_only_select_presets_and_credentials_stay_private(
+def test_student_can_only_select_saved_models_and_credentials_stay_private(
     tmp_path: Path,
 ):
     server_base_url = "http://server.private/v1"
@@ -298,13 +298,27 @@ def test_student_can_only_select_presets_and_credentials_stay_private(
     paper_client = paper_app.test_client()
     assert login(paper_client, "student01").status_code == 302
 
+    second = paper_app.extensions["paper_model_store"].create_preset(
+        ModelConfig(
+            base_url="http://glm.private/v1",
+            model="glm-model",
+            api_key="glm-secret",
+            temperature=0.2,
+            max_tokens=1024,
+            timeout=60,
+        ),
+        "免费 GLM",
+    )
     settings = paper_client.get("/api/model-settings")
     assert settings.status_code == 200
     data = settings.get_json()
     assert data["selected_preset_id"] == "lab"
     assert data["model_source"] == "preset"
     assert data["model_name"] == "server-model"
-    assert [preset["id"] for preset in data["presets"]] == ["lab", "glm"]
+    assert [preset["id"] for preset in data["presets"]] == [
+        "lab",
+        second.preset_id,
+    ]
     assert "base_url" not in data["presets"][0]
     assert "api_key" not in data
     assert server_base_url not in settings.get_data(as_text=True)
@@ -313,7 +327,7 @@ def test_student_can_only_select_presets_and_credentials_stay_private(
     rejected = paper_client.put(
         "/api/model-settings",
         json={
-            "preset_id": "glm",
+            "preset_id": second.preset_id,
             "base_url": "http://student.private/v1",
             "model": "student-model",
             "api_key": "student-secret",
@@ -329,17 +343,20 @@ def test_student_can_only_select_presets_and_credentials_stay_private(
 
     chosen = paper_client.put(
         "/api/model-settings",
-        json={"preset_id": "glm"},
+        json={"preset_id": second.preset_id},
         headers=auth_headers(paper_client),
     )
     assert chosen.status_code == 200
-    assert chosen.get_json()["selected_preset_id"] == "glm"
-    assert chosen.get_json()["model_configured"] is False
+    assert chosen.get_json()["selected_preset_id"] == second.preset_id
+    assert chosen.get_json()["model_configured"] is True
+    assert chosen.get_json()["model_name"] == "glm-model"
     assert server_base_url not in chosen.get_data(as_text=True)
     assert server_secret not in chosen.get_data(as_text=True)
+    assert "glm.private" not in chosen.get_data(as_text=True)
+    assert "glm-secret" not in chosen.get_data(as_text=True)
 
 
-def test_preset_selection_is_isolated_between_students(tmp_path: Path):
+def test_model_selection_is_isolated_between_students(tmp_path: Path):
     paper_app = app_module.create_app(
         {
             "TESTING": True,
@@ -356,19 +373,16 @@ def test_preset_selection_is_isolated_between_students(tmp_path: Path):
         },
         env={},
     )
-    paper_app.extensions["paper_model_store"].save_preset(
-        ModelPreset(
-            "glm",
-            "免费 GLM",
-            ModelConfig(
-                base_url="http://glm.private/v1",
-                model="glm-model",
-                api_key="glm-secret",
-                temperature=0.1,
-                max_tokens=512,
-                timeout=10,
-            ),
-        )
+    second = paper_app.extensions["paper_model_store"].create_preset(
+        ModelConfig(
+            base_url="http://glm.private/v1",
+            model="glm-model",
+            api_key="glm-secret",
+            temperature=0.1,
+            max_tokens=512,
+            timeout=10,
+        ),
+        "免费 GLM",
     )
     user_a = create_user(paper_app, "student01")
     create_user(paper_app, "student02")
@@ -377,11 +391,11 @@ def test_preset_selection_is_isolated_between_students(tmp_path: Path):
     assert login(client_a, "student01").status_code == 302
     chosen_a = client_a.put(
         "/api/model-settings",
-        json={"preset_id": "glm"},
+        json={"preset_id": second.preset_id},
         headers=auth_headers(client_a),
     )
     assert chosen_a.status_code == 200
-    assert chosen_a.get_json()["selected_preset_id"] == "glm"
+    assert chosen_a.get_json()["selected_preset_id"] == second.preset_id
     assert chosen_a.get_json()["model_name"] == "glm-model"
     assert (tmp_path / "users" / str(user_a["id"]) / "model.db").exists()
 
@@ -517,12 +531,39 @@ def test_management_account_crud_and_student_access_denied(app, client):
     assert app.extensions["paper_users"].get_by_username("student01") is None
 
 
-def test_management_model_configuration_is_persistent_and_secret_safe(app, client):
+def test_empty_model_library_rejects_student_selection(app, client):
+    create_user(app, "student01")
+    assert login(client, "student01").status_code == 302
+
+    settings = client.get("/api/model-settings")
+    assert settings.status_code == 200
+    assert settings.get_json()["presets"] == []
+    assert settings.get_json()["selected_preset_id"] == ""
+    assert settings.get_json()["model_configured"] is False
+
+    empty = client.put(
+        "/api/model-settings",
+        json={"preset_id": ""},
+        headers=auth_headers(client),
+    )
+    assert empty.status_code == 400
+    assert "请选择模型预设" in empty.get_json()["error"]
+
+    missing = client.put(
+        "/api/model-settings",
+        json={"preset_id": "missing-model"},
+        headers=auth_headers(client),
+    )
+    assert missing.status_code == 400
+    assert "管理员已添加" in missing.get_json()["error"]
+
+
+def test_management_model_create_update_delete_is_secret_safe(app, client):
     assert admin_login(client).status_code == 302
-    saved = client.put(
-        "/management/api/model",
+    created = client.post(
+        "/management/api/models",
         json={
-            "enabled": True,
+            "label": "实验室模型",
             "base_url": "http://host.docker.internal:8001/v1/",
             "model": "free-paper-model",
             "api_key": "private-model-key",
@@ -532,28 +573,105 @@ def test_management_model_configuration_is_persistent_and_secret_safe(app, clien
         },
         headers=auth_headers(client),
     )
-    assert saved.status_code == 200
-    saved_text = saved.get_data(as_text=True)
-    assert "private-model-key" not in saved_text
-    assert saved.get_json()["config"]["has_api_key"] is True
+    assert created.status_code == 201
+    created_text = created.get_data(as_text=True)
+    preset_id = created.get_json()["preset"]["id"]
+    assert preset_id
+    assert "private-model-key" not in created_text
+    assert created.get_json()["preset"]["has_api_key"] is True
 
-    public = client.get("/management/api/model")
-    assert "private-model-key" not in public.get_data(as_text=True)
-    runtime = app.extensions["paper_model_store"].load()
-    assert runtime.base_url == "http://host.docker.internal:8001/v1"
-    assert runtime.model == "free-paper-model"
-    assert runtime.api_key == "private-model-key"
+    public = client.get("/management/api/models")
+    assert public.status_code == 200
+    public_text = public.get_data(as_text=True)
+    assert "private-model-key" not in public_text
+    assert public.get_json()["presets"][0]["id"] == preset_id
+    runtime = app.extensions["paper_model_store"].get_preset(preset_id)
+    assert runtime is not None
+    assert runtime.config.base_url == "http://host.docker.internal:8001/v1"
+    assert runtime.config.model == "free-paper-model"
+    assert runtime.config.api_key == "private-model-key"
 
-    disabled = client.put(
-        "/management/api/model",
-        json={"enabled": False},
+    updated = client.put(
+        f"/management/api/models/{preset_id}",
+        json={
+            "label": "实验室模型（新）",
+            "base_url": "http://host.docker.internal:8001/v2",
+            "model": "free-paper-model-v2",
+            "api_key": "",
+            "temperature": 0.2,
+            "max_tokens": 2400,
+            "timeout": 300,
+        },
         headers=auth_headers(client),
     )
-    assert disabled.status_code == 200
-    assert disabled.get_json()["config"]["base_url"] == ""
+    assert updated.status_code == 200
+    updated_text = updated.get_data(as_text=True)
+    assert "private-model-key" not in updated_text
+    assert updated.get_json()["preset"]["has_api_key"] is True
+    runtime = app.extensions["paper_model_store"].get_preset(preset_id)
+    assert runtime is not None
+    assert runtime.label == "实验室模型（新）"
+    assert runtime.config.model == "free-paper-model-v2"
+    assert runtime.config.api_key == "private-model-key"
+
+    page = client.get("/management")
+    assert page.status_code == 200
+    assert "private-model-key" not in page.get_data(as_text=True)
+
+    deleted = client.delete(
+        f"/management/api/models/{preset_id}",
+        headers=auth_headers(client),
+    )
+    assert deleted.status_code == 200
+    assert deleted.get_json()["presets"] == []
+    assert app.extensions["paper_model_store"].get_preset(preset_id) is None
 
 
-def test_admin_preset_updates_reach_only_students_using_that_preset(
+def test_added_models_persist_across_application_restart(tmp_path: Path):
+    model_config = ModelConfig("", "", "", 0.1, 512, 10)
+    app_settings = {
+        "TESTING": True,
+        "DATA_DIR": tmp_path,
+        "SECRET_KEY": "test-secret",
+        "MODEL_CONFIG": model_config,
+    }
+    first_app = app_module.create_app(app_settings, env={})
+    admin_client = first_app.test_client()
+    assert admin_login(admin_client).status_code == 302
+
+    created_ids = []
+    for label, model, api_key in (
+        ("实验室模型", "lab-model", "lab-secret"),
+        ("免费 GLM", "glm-model", "glm-secret"),
+    ):
+        response = admin_client.post(
+            "/management/api/models",
+            json={
+                "label": label,
+                "base_url": f"http://{model}.private/v1",
+                "model": model,
+                "api_key": api_key,
+            },
+            headers=auth_headers(admin_client),
+        )
+        assert response.status_code == 201
+        created_ids.append(response.get_json()["preset"]["id"])
+
+    restarted_app = app_module.create_app(app_settings, env={})
+    presets = restarted_app.extensions["paper_model_store"].load_presets()
+    assert [preset.preset_id for preset in presets] == created_ids
+    assert [preset.label for preset in presets] == ["实验室模型", "免费 GLM"]
+    assert [preset.config.model for preset in presets] == [
+        "lab-model",
+        "glm-model",
+    ]
+    assert [preset.config.api_key for preset in presets] == [
+        "lab-secret",
+        "glm-secret",
+    ]
+
+
+def test_admin_model_updates_reach_only_students_using_that_model(
     tmp_path: Path,
 ):
     paper_app = app_module.create_app(
@@ -577,17 +695,18 @@ def test_admin_preset_updates_reach_only_students_using_that_preset(
     admin_client = paper_app.test_client()
     assert admin_login(admin_client).status_code == 302
 
-    created = admin_client.put(
-        "/management/api/models/glm",
+    created = admin_client.post(
+        "/management/api/models",
         json={
-            "enabled": True,
+            "label": "免费 GLM",
             "base_url": "http://glm.private/v1",
             "model": "glm-v1",
             "api_key": "glm-secret",
         },
         headers=auth_headers(admin_client),
     )
-    assert created.status_code == 200
+    assert created.status_code == 201
+    model_id = created.get_json()["preset"]["id"]
     assert "glm-secret" not in created.get_data(as_text=True)
     assert created.get_json()["preset"]["has_api_key"] is True
 
@@ -595,7 +714,7 @@ def test_admin_preset_updates_reach_only_students_using_that_preset(
     assert login(client_a, "student01").status_code == 302
     selected = client_a.put(
         "/api/model-settings",
-        json={"preset_id": "glm"},
+        json={"preset_id": model_id},
         headers=auth_headers(client_a),
     )
     assert selected.status_code == 200
@@ -606,9 +725,9 @@ def test_admin_preset_updates_reach_only_students_using_that_preset(
     assert client_b.get("/api/model-settings").get_json()["model_name"] == "lab-model"
 
     updated = admin_client.put(
-        "/management/api/models/glm",
+        f"/management/api/models/{model_id}",
         json={
-            "enabled": True,
+            "label": "免费 GLM",
             "base_url": "http://glm.private/v2",
             "model": "glm-v2",
             "api_key": "",
@@ -617,7 +736,8 @@ def test_admin_preset_updates_reach_only_students_using_that_preset(
     )
     assert updated.status_code == 200
     assert updated.get_json()["preset"]["has_api_key"] is True
-    runtime = paper_app.extensions["paper_model_store"].get_preset("glm")
+    runtime = paper_app.extensions["paper_model_store"].get_preset(model_id)
+    assert runtime is not None
     assert runtime.config.api_key == "glm-secret"
 
     settings_a = client_a.get("/api/model-settings")
@@ -631,7 +751,301 @@ def test_admin_preset_updates_reach_only_students_using_that_preset(
     assert presets.status_code == 200
     assert [item["id"] for item in presets.get_json()["presets"]] == [
         "lab",
-        "glm",
+        model_id,
     ]
     assert "glm-secret" not in presets.get_data(as_text=True)
     assert "lab-secret" not in presets.get_data(as_text=True)
+
+    deleted = admin_client.delete(
+        f"/management/api/models/{model_id}",
+        headers=auth_headers(admin_client),
+    )
+    assert deleted.status_code == 200
+    assert [item["id"] for item in deleted.get_json()["presets"]] == ["lab"]
+    fallback_a = client_a.get("/api/model-settings").get_json()
+    assert fallback_a["selected_preset_id"] == "lab"
+    assert fallback_a["model_name"] == "lab-model"
+
+
+def test_student_can_create_edit_and_delete_personal_model(tmp_path: Path):
+    paper_app = app_module.create_app(
+        {
+            "TESTING": True,
+            "DATA_DIR": tmp_path,
+            "SECRET_KEY": "test-secret",
+            "MODEL_CONFIG": ModelConfig(
+                base_url="http://lab.private/v1",
+                model="lab-model",
+                api_key="lab-secret",
+                temperature=0.1,
+                max_tokens=512,
+                timeout=10,
+            ),
+        },
+        env={},
+    )
+    user = create_user(paper_app, "student01")
+    client = paper_app.test_client()
+    assert login(client, "student01").status_code == 302
+
+    created = client.post(
+        "/api/models",
+        json={
+            "label": "我的 GLM",
+            "base_url": "https://glm.example/v1/",
+            "model": "glm-personal",
+            "api_key": "personal-secret",
+            "temperature": 0.3,
+            "max_tokens": 1800,
+            "timeout": 90,
+        },
+        headers=auth_headers(client),
+    )
+    assert created.status_code == 201
+    created_text = created.get_data(as_text=True)
+    created_data = created.get_json()
+    preset_id = created_data["preset"]["id"]
+    assert preset_id.startswith("personal-")
+    assert created_data["preset"]["has_api_key"] is True
+    assert created_data["selected_model_source"] == "personal"
+    assert created_data["selected_model_id"] == preset_id
+    assert created_data["model_name"] == "glm-personal"
+    assert "personal-secret" not in created_text
+    assert "glm.example" in created_text
+
+    session = client.get("/api/session").get_json()
+    assert session["model_source"] == "personal"
+    assert session["model_name"] == "glm-personal"
+    with paper_app.app_context():
+        stored = user_model_preference_store(
+            user["id"]
+        ).get_personal_model(preset_id)
+    assert stored is not None
+    assert stored.config.base_url == "https://glm.example/v1"
+    assert stored.config.api_key == "personal-secret"
+
+    updated = client.put(
+        f"/api/models/{preset_id}",
+        json={
+            "label": "我的 GLM 新",
+            "base_url": "https://glm.example/v1",
+            "model": "glm-personal-v2",
+            "api_key": "",
+            "temperature": 0.4,
+            "max_tokens": 2000,
+            "timeout": 100,
+        },
+        headers=auth_headers(client),
+    )
+    assert updated.status_code == 200
+    assert updated.get_json()["preset"]["has_api_key"] is True
+    assert updated.get_json()["model_name"] == "glm-personal-v2"
+    assert "personal-secret" not in updated.get_data(as_text=True)
+    with paper_app.app_context():
+        stored = user_model_preference_store(
+            user["id"]
+        ).get_personal_model(preset_id)
+    assert stored is not None
+    assert stored.label == "我的 GLM 新"
+    assert stored.config.api_key == "personal-secret"
+
+    cleared = client.put(
+        f"/api/models/{preset_id}",
+        json={
+            "label": "无 Key 模型",
+            "base_url": "https://glm.example/v1",
+            "model": "glm-personal-v2",
+            "api_key": "",
+            "clear_api_key": True,
+        },
+        headers=auth_headers(client),
+    )
+    assert cleared.status_code == 200
+    assert cleared.get_json()["preset"]["has_api_key"] is False
+    with paper_app.app_context():
+        stored = user_model_preference_store(
+            user["id"]
+        ).get_personal_model(preset_id)
+    assert stored is not None
+    assert stored.config.api_key == ""
+
+    deleted = client.delete(
+        f"/api/models/{preset_id}",
+        headers=auth_headers(client),
+    )
+    assert deleted.status_code == 200
+    deleted_data = deleted.get_json()
+    assert deleted_data["personal_models"] == []
+    assert deleted_data["selected_model_source"] == "admin"
+    assert deleted_data["selected_model_id"] == "lab"
+    assert deleted_data["model_name"] == "lab-model"
+
+
+def test_personal_models_are_isolated_and_admin_models_are_read_only(
+    tmp_path: Path,
+):
+    paper_app = app_module.create_app(
+        {
+            "TESTING": True,
+            "DATA_DIR": tmp_path,
+            "SECRET_KEY": "test-secret",
+            "MODEL_CONFIG": ModelConfig(
+                base_url="http://lab.private/v1",
+                model="lab-model",
+                api_key="lab-secret",
+                temperature=0.1,
+                max_tokens=512,
+                timeout=10,
+            ),
+        },
+        env={},
+    )
+    create_user(paper_app, "student01")
+    create_user(paper_app, "student02")
+    client_a = paper_app.test_client()
+    client_b = paper_app.test_client()
+    assert login(client_a, "student01").status_code == 302
+    assert login(client_b, "student02").status_code == 302
+
+    created = client_a.post(
+        "/api/models",
+        json={
+            "label": "学生一的模型",
+            "base_url": "https://student-one.example/v1",
+            "model": "student-one-model",
+            "api_key": "student-one-secret",
+        },
+        headers=auth_headers(client_a),
+    )
+    assert created.status_code == 201
+    preset_id = created.get_json()["preset"]["id"]
+
+    models_b = client_b.get("/api/models")
+    assert models_b.status_code == 200
+    assert models_b.get_json()["personal_models"] == []
+    assert "student-one.example" not in models_b.get_data(as_text=True)
+    assert "student-one-secret" not in models_b.get_data(as_text=True)
+
+    assert (
+        client_b.put(
+            f"/api/models/{preset_id}",
+            json={
+                "label": "被篡改",
+                "base_url": "https://attacker.example/v1",
+                "model": "attacker-model",
+            },
+            headers=auth_headers(client_b),
+        ).status_code
+        == 404
+    )
+    assert (
+        client_b.delete(
+            f"/api/models/{preset_id}",
+            headers=auth_headers(client_b),
+        ).status_code
+        == 404
+    )
+    selected_by_b = client_b.put(
+        "/api/model-settings",
+        json={"source": "personal", "preset_id": preset_id},
+        headers=auth_headers(client_b),
+    )
+    assert selected_by_b.status_code == 400
+    assert "自己的可用模型" in selected_by_b.get_json()["error"]
+
+    settings_a = client_a.get("/api/model-settings").get_json()
+    assert settings_a["personal_models"][0]["label"] == "学生一的模型"
+    assert (
+        client_a.put(
+            "/api/models/lab",
+            json={
+                "label": "篡改管理员模型",
+                "base_url": "https://attacker.example/v1",
+                "model": "attacker-model",
+            },
+            headers=auth_headers(client_a),
+        ).status_code
+        == 404
+    )
+    assert (
+        client_a.delete(
+            "/api/models/lab",
+            headers=auth_headers(client_a),
+        ).status_code
+        == 404
+    )
+    lab = paper_app.extensions["paper_model_store"].get_preset("lab")
+    assert lab is not None
+    assert lab.config.base_url == "http://lab.private/v1"
+    assert lab.config.api_key == "lab-secret"
+
+
+def test_personal_models_work_without_admin_models_and_reject_invalid_input(
+    tmp_path: Path,
+):
+    paper_app = app_module.create_app(
+        {
+            "TESTING": True,
+            "DATA_DIR": tmp_path,
+            "SECRET_KEY": "test-secret",
+            "MODEL_CONFIG": ModelConfig("", "", "", 0.1, 512, 10),
+        },
+        env={},
+    )
+    create_user(paper_app, "student01")
+    client = paper_app.test_client()
+    assert login(client, "student01").status_code == 302
+
+    invalid_url = client.post(
+        "/api/models",
+        json={
+            "label": "错误地址",
+            "base_url": "not-a-url",
+            "model": "some-model",
+        },
+        headers=auth_headers(client),
+    )
+    assert invalid_url.status_code == 400
+    assert "http 或 https" in invalid_url.get_json()["error"]
+
+    missing_model = client.post(
+        "/api/models",
+        json={
+            "label": "缺少模型",
+            "base_url": "https://example.com/v1",
+            "model": "",
+        },
+        headers=auth_headers(client),
+    )
+    assert missing_model.status_code == 400
+    assert "不能为空" in missing_model.get_json()["error"]
+
+    created = client.post(
+        "/api/models",
+        json={
+            "label": "离线可用个人模型",
+            "base_url": "https://personal.example/v1",
+            "model": "personal-only",
+            "temperature": 5,
+            "max_tokens": 10,
+            "timeout": 1,
+        },
+        headers=auth_headers(client),
+    )
+    assert created.status_code == 201
+    created_data = created.get_json()
+    preset_id = created_data["preset"]["id"]
+    assert created_data["presets"] == []
+    assert created_data["selected_model_source"] == "personal"
+    assert created_data["model_name"] == "personal-only"
+    assert created_data["preset"]["temperature"] == 1.0
+    assert created_data["preset"]["max_tokens"] == 256
+    assert created_data["preset"]["timeout"] == 10
+
+    deleted = client.delete(
+        f"/api/models/{preset_id}",
+        headers=auth_headers(client),
+    )
+    assert deleted.status_code == 200
+    assert deleted.get_json()["selected_model_source"] == ""
+    assert deleted.get_json()["model_configured"] is False

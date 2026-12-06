@@ -6,9 +6,9 @@
   <meta name="robots" content="noindex,nofollow,noarchive">
   <meta name="csrf-token" content="{{ csrf_token }}">
   <title>系统管理 · 论文分析工作台</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}?v=20261206c">
-  <link rel="stylesheet" href="{{ url_for('static', filename='management.css') }}?v=20261206c">
-  <script src="{{ url_for('static', filename='management.js') }}?v=20261206c" defer></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}?v=20261206d">
+  <link rel="stylesheet" href="{{ url_for('static', filename='management.css') }}?v=20261206d">
+  <script src="{{ url_for('static', filename='management.js') }}?v=20261206d" defer></script>
 </head>
 <body class="management-page">
   <header class="management-header">
@@ -83,83 +83,78 @@
         <div class="management-titlebar">
           <div>
             <p class="panel-kicker">学生只能选择，不能修改连接信息</p>
-            <h2 id="model-title">模型预设</h2>
+            <h2 id="model-title">模型管理</h2>
           </div>
           <span class="model-status offline" id="model-status">0 套可用</span>
         </div>
 
-        <div class="model-preset-grid">
-          <article class="model-preset-card" data-preset-card="lab">
-            <div class="model-preset-head">
+        <div class="model-workspace">
+          <section class="model-form-section" aria-labelledby="model-form-title">
+            <div class="model-form-head">
               <div>
-                <p class="panel-kicker">预设 1</p>
-                <h3>实验室模型</h3>
+                <p class="panel-kicker">管理员模型库</p>
+                <h3 id="model-form-title">添加模型</h3>
               </div>
-              <span class="model-status offline" data-preset-status>未配置</span>
+              <button class="quiet-button" id="cancel-model-edit" type="button" hidden>取消编辑</button>
             </div>
-            <form class="model-preset-form" data-preset-id="lab">
-              <label class="toggle-row" for="lab-model-enabled">
-                <input id="lab-model-enabled" type="checkbox" data-field="enabled">
-                <span>
-                  <strong>启用此预设</strong>
-                  <small>关闭后仍可使用上传和本地检索。</small>
-                </span>
-              </label>
-              <label>接口地址
-                <input type="url" data-field="base_url" placeholder="http://host.docker.internal:11434/v1" autocomplete="url">
-              </label>
-              <label>模型名称
-                <input type="text" data-field="model" placeholder="qwen2.5:14b" autocomplete="off">
-              </label>
-              <label>API Key
-                <input type="password" data-field="api_key" autocomplete="new-password" placeholder="本地免费模型通常留空">
-              </label>
-              <label class="clear-secret">
-                <input type="checkbox" data-field="clear_api_key">
-                <span>清除已保存的 API Key</span>
-              </label>
-              <div class="model-form-footer">
-                <p data-secret-state>API Key 状态：未配置</p>
-                <button class="primary" type="submit">保存实验室模型</button>
-              </div>
-            </form>
-          </article>
 
-          <article class="model-preset-card" data-preset-card="glm">
-            <div class="model-preset-head">
-              <div>
-                <p class="panel-kicker">预设 2</p>
-                <h3>免费 GLM</h3>
+            <form id="model-form">
+              <input id="model-id" type="hidden">
+              <div class="model-fields-grid">
+                <label>显示名称
+                  <input id="model-label" type="text" maxlength="80" placeholder="例如：实验室模型" autocomplete="off" required>
+                </label>
+                <label>模型名称
+                  <input id="model-name" type="text" maxlength="200" placeholder="例如：qwen2.5-14b" autocomplete="off" required>
+                </label>
+                <label class="model-field-wide">接口地址
+                  <input id="model-base-url" type="url" maxlength="500" placeholder="https://example.com/v1" autocomplete="url" required>
+                </label>
+                <label class="model-field-wide">API Key
+                  <input id="model-api-key" type="password" autocomplete="new-password" placeholder="如果服务不需要密钥，可以留空">
+                </label>
               </div>
-              <span class="model-status offline" data-preset-status>未配置</span>
-            </div>
-            <form class="model-preset-form" data-preset-id="glm">
-              <label class="toggle-row" for="glm-model-enabled">
-                <input id="glm-model-enabled" type="checkbox" data-field="enabled">
-                <span>
-                  <strong>启用此预设</strong>
-                  <small>关闭后仍可使用上传和本地检索。</small>
-                </span>
-              </label>
-              <label>接口地址
-                <input type="url" data-field="base_url" placeholder="https://open.bigmodel.cn/api/paas/v4" autocomplete="url">
-              </label>
-              <label>模型名称
-                <input type="text" data-field="model" placeholder="glm-4-flash" autocomplete="off">
-              </label>
-              <label>API Key
-                <input type="password" data-field="api_key" autocomplete="new-password" placeholder="输入 GLM API Key">
-              </label>
-              <label class="clear-secret">
-                <input type="checkbox" data-field="clear_api_key">
+              <p class="field-hint" id="model-key-hint">API Key 将只保存在服务器端。</p>
+              <label class="clear-secret" id="clear-model-key-row" hidden>
+                <input id="clear-model-key" type="checkbox">
                 <span>清除已保存的 API Key</span>
               </label>
+
+              <details class="model-advanced">
+                <summary>高级参数</summary>
+                <div class="model-advanced-grid">
+                  <label>Temperature
+                    <input id="model-temperature" type="number" min="0" max="1" step="0.1" value="0.1">
+                  </label>
+                  <label>最大输出 Token
+                    <input id="model-max-tokens" type="number" min="256" max="8000" step="1" value="2200">
+                  </label>
+                  <label>超时秒数
+                    <input id="model-timeout" type="number" min="10" max="600" step="1" value="120">
+                  </label>
+                </div>
+              </details>
+
               <div class="model-form-footer">
-                <p data-secret-state>API Key 状态：未配置</p>
-                <button class="primary" type="submit">保存免费 GLM</button>
+                <p id="model-form-state">尚未添加模型</p>
+                <button class="primary" id="model-submit" type="submit">添加模型</button>
               </div>
+              <p class="dialog-error model-form-error" id="model-form-error" role="alert"></p>
             </form>
-          </article>
+          </section>
+
+          <section class="model-list-section" aria-labelledby="model-list-title">
+            <div class="model-list-head">
+              <div>
+                <p class="panel-kicker">服务器持久化保存</p>
+                <h3 id="model-list-title">已添加模型</h3>
+              </div>
+              <span id="model-list-count">0 个</span>
+            </div>
+            <div class="model-list" id="model-list">
+              <p class="model-list-empty">正在读取模型...</p>
+            </div>
+          </section>
         </div>
       </section>
     </main>
@@ -211,6 +206,24 @@
       <div class="dialog-actions">
         <button type="button" data-close-dialog="delete-dialog">取消</button>
         <button class="danger solid" type="button" id="confirm-delete">删除账号及其文献</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="management-dialog confirm-dialog" id="model-delete-dialog">
+    <form method="dialog">
+      <div class="dialog-head">
+        <div>
+          <p class="panel-kicker danger-text">不可撤销</p>
+          <h2>删除模型</h2>
+        </div>
+        <button class="icon-button" type="button" data-close-dialog="model-delete-dialog" aria-label="关闭">×</button>
+      </div>
+      <p id="model-delete-description"></p>
+      <p class="dialog-error" id="model-delete-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" data-close-dialog="model-delete-dialog">取消</button>
+        <button class="danger solid" type="button" id="confirm-model-delete">删除模型</button>
       </div>
     </form>
   </dialog>

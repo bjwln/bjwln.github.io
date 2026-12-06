@@ -204,6 +204,38 @@ async function main() {
     const dashboardTitle = await evaluate("document.title");
     const desktopDashboard = await screenshot("paper-dashboard-desktop.png");
 
+    await evaluate(`document.querySelector('[data-tab="model"]').click()`);
+    await waitFor(
+      async () => (await evaluate("document.querySelector('.panel.active')?.id")) === "model",
+      "model panel"
+    );
+    await evaluate(`
+      (() => {
+        document.getElementById("personal-model-label").value = "浏览器测试模型";
+        document.getElementById("personal-model-name").value = "browser-smoke-model";
+        document.getElementById("personal-model-base-url").value = "https://example.com/v1";
+        document.getElementById("personal-model-api-key").value = "browser-smoke-secret";
+        document.getElementById("personal-model-form").requestSubmit();
+      })()
+    `);
+    await waitFor(
+      async () => {
+        const text = await evaluate(
+          "document.getElementById('personal-model-list').textContent"
+        );
+        return text.includes("浏览器测试模型");
+      },
+      "personal model card"
+    );
+    const personalModelCard = await evaluate(
+      "document.querySelector('.personal-model-card')?.textContent"
+    );
+    const modelBadge = await evaluate(
+      "document.getElementById('mode-badge').textContent"
+    );
+    const desktopModel = await screenshot("paper-model-desktop.png");
+    await evaluate(`document.querySelector('[data-tab="library"]').click()`);
+
     const rootDocument = await cdp.send("DOM.getDocument", { depth: -1 });
     const fileInput = await cdp.send("DOM.querySelector", {
       nodeId: rootDocument.root.nodeId,
@@ -247,7 +279,7 @@ async function main() {
       getComputedStyle(document.querySelector(".cards-on-mobile thead")).display === "none"
     `);
     const mobilePanels = [];
-    for (const tabName of ["library", "summary", "rag", "screening", "export"]) {
+    for (const tabName of ["library", "summary", "rag", "screening", "export", "model"]) {
       await evaluate(
         `document.querySelector('[data-tab="${tabName}"]').click()`
       );
@@ -281,9 +313,18 @@ async function main() {
         desktopLogin,
         mobileLogin,
         desktopDashboard,
+        desktopModel,
         mobileDashboard,
       },
+      personalModelCard,
+      modelBadge,
     };
+    if (
+      !personalModelCard?.includes("browser-smoke-model")
+      || !modelBadge?.includes("browser-smoke-model")
+    ) {
+      throw new Error(`Personal model UI check failed: ${JSON.stringify(report)}`);
+    }
     if (mobileLoginOverflow || mobileDashboardOverflow) {
       throw new Error(`Horizontal overflow detected: ${JSON.stringify(report)}`);
     }

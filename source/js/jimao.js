@@ -60,6 +60,24 @@ const AudioFX = (() => {
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
   }
   function resume() { if (ctx && ctx.state === 'suspended') ctx.resume(); }
+  /* 采样:从音频文件解码出来的缓冲(长铳的换弹/拉栓声用的是实录音频) */
+  const buffers = {};
+  function loadSample(name, url) {
+    if (!ctx || buffers[name]) return Promise.resolve(!!buffers[name]);
+    return fetch(url).then(r => { if (!r.ok) throw new Error('http ' + r.status); return r.arrayBuffer(); })
+      .then(ab => ctx.decodeAudioData(ab))
+      .then(buf => { buffers[name] = buf; return true; })
+      .catch(e => { console.warn('[jimao] 音频采样加载失败:' + name, e); return false; });
+  }
+  function sample(name, { gain = 1, rate = 1, when = 0 } = {}) {
+    const b = buffers[name];
+    if (!ctx || !b) return false;
+    const src = ctx.createBufferSource(); src.buffer = b; src.playbackRate.value = rate;
+    const g = ctx.createGain(); g.gain.value = gain;
+    src.connect(g); g.connect(master);
+    src.start(ctx.currentTime + when);
+    return true;
+  }
   function noise({ f = 1000, type = 'bandpass', q = 1, peak = .5, dec = .1, when = 0, dur = .3 }) {
     if (!ctx) return;
     const t0 = ctx.currentTime + when;
@@ -86,7 +104,8 @@ const AudioFX = (() => {
     o.start(t0); o.stop(t0 + dur + .05);
   }
   return {
-    init, resume,
+    init, resume, loadSample, sample,
+    hasSample: n => !!buffers[n],
     setVol(v) { if (master) master.gain.value = v * 0.9; },
     shot() {
       noise({ f: 760, q: .8, peak: .8, dec: .11 });
@@ -4635,6 +4654,7 @@ let sprintT = 0;   // 冲刺姿态权重(0..1,阻尼趋近;原版 9/s)
 let sniperFlashT = 0;
 let sniperCycle = 9;   // 长铳每发后的拉栓计时(秒);9 = 已完成
 let sniperSndClosed = true;  // 本次拉栓是否已播过闭锁声
+const snSnd = { magOut: false, magIn: false, boltOpen: false, boltClose: false };   // 长铳音效触发标记
 let sniperShell = null;       // 抛出的弹壳(挂在场景里,做自由落体)
 let shellLife = 0, shellSpin = 0, shellEjected = true;
 const shellVel = new THREE.Vector3();
@@ -4642,6 +4662,19 @@ let sniperTilt = 0;    // 拉栓时枪身向右倾的角度
 const PAC_FLASH = { uInt: 9.5, uHeat: 2.2 };   // 枪口焰亮度 / 余热(过高会让泛光出黑块,见 updateGun)         // 枪口焰剩余时间 / 枪机计时 / 空仓挂机
 let trackReload, trackRack, magBase, qInvMag, handRest;                // 左手换弹关键帧轨道与基准
 let handPistol, forePistol;
+/* 三把枪共用的手套材质:和步枪 PAC-9 的 matGlove 是同一个实例(顶点色 + 湿参数 + 跟随 pacEnv),
+   保证切枪前后手的质感完全一致 */
+let GLOVE_MAT = null;
+function gloveMat() {
+  if (GLOVE_MAT) return GLOVE_MAT;
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, color: 0x232622, roughness: .95, metalness: 0 });
+  m.fog = false; m.name = 'pac9_glove';
+  slAddFx(m, [.3, .7, .6, 0]);
+  m.envMapIntensity = .6 * pacEnv;
+  PAC_MATS.push(m);
+  GLOVE_MAT = m;
+  return m;
+}
 let plateP; // 手枪铭牌贴花(Saltline canvas 铭牌做法)
 const magRest = new THREE.Vector3(), _va = new THREE.Vector3(), _qa = new THREE.Quaternion();
 const PAC_MATS = [];   // PAC-9 全部材质(调环境反射强度用)
@@ -4683,13 +4716,11 @@ function buildGun() {
   const matTan = std({ color: new THREE.Color(.105, .08, .05), roughness: .62, metalness: 0 });
   const matMatte = std({ color: 0xffffff, roughness: .92, metalness: 0 });
   const matBrass = std({ color: 0xffffff, roughness: .34, metalness: 1 });
-  const matGlove = std({ color: 0x232622, roughness: .95, metalness: 0 });
-  matGlove.name = 'pac9_glove';
+  const matGlove = gloveMat();
   // 微表面:磨痕 / 磷化纹 / 聚合物颗粒 + 雨珠(原版 Bf)
   SLGUN.detail(matAno, 0); SLGUN.detail(matPhos, 1); SLGUN.detail(matPoly, 2); SLGUN.detail(matTan, 2);
-  slAddFx(matGlove, [.3, .7, .6, 0]);   // 原版 glove_fabric 的湿参数:略暗化、变滑、无雨珠
-  for (const m of [matAno, matPhos, matPoly, matTan, matMatte, matBrass, matGlove]) {
-    m.envMapIntensity = (m === matGlove ? .6 : 1) * pacEnv;   // 原版视图模型通道的环境强度(viewFill = 1.35×)
+  for (const m of [matAno, matPhos, matPoly, matTan, matMatte, matBrass]) {
+    m.envMapIntensity = pacEnv;   // 原版视图模型通道的环境强度(viewFill = 1.35×)
     PAC_MATS.push(m);
   }
   gun.add(mesh(t.ano, matAno), mesh(t.gun, matPhos), mesh(t.poly, matPoly), mesh(t.plain, matMatte));
@@ -4795,44 +4826,62 @@ function buildGun() {
 }
 
 /* 副武器:几猫短刃(半自动手枪) */
+/* —— 长铳 v2:照《三角洲行动》AWM(幻视洋流涂装)重做 ——
+   白色/紫色涂装一体枪托 + 黑色圆柱机匣 + 凹槽长枪管 + 方体制退器 + 折叠两脚架 +
+   大倍镜(物镜喇叭口 / 目镜橡胶罩 / 调节旋钮 / 顶部测距液晶屏) + 拉栓球柄 + 下挂弹匣 +
+   激光模块;双手复用步枪那套 SLGUN 手套(带手指、袖口、缝线) */
+let sniperHandR = null;
+let sniperLcdTex = null, sniperLcdCtx = null, sniperLcdT = 0, sniperLcdMesh = null;
+let snL = null, snR = null;            // 左 / 右手关键帧姿态 {q, p}
+let snMagBase = null;
+const SN_POSE = { p: [0, 0, 0], r: [0, 0, 0] };   // 本帧附加到枪身的位置 / 旋转
+
 function buildSniper() {
   gunSniper = new THREE.Group();
-  /* 「几猫长铳」:照 AWM 的形体做 ——
-     一体式 chassis(橄榄绿,侧面轮廓挤出,带拇指孔) + 圆柱机匣 + 长枪管 +
-     折叠两脚架 + 黑色托腮板/后坐垫 + 大倍镜(物镜粗/目镜细) + 拉栓球柄 + 下挂弹匣 */
-  const matChassis = new THREE.MeshStandardMaterial({ color: 0x5d6248, roughness: .68, metalness: .1, envMapIntensity: 1.05 });
-  const matSteel = new THREE.MeshStandardMaterial({ color: 0x3c4249, roughness: .34, metalness: .8, envMapIntensity: 1.3 });
-  const matDark = new THREE.MeshStandardMaterial({ color: 0x16191d, roughness: .52, metalness: .55 });
-  const matRubber = new THREE.MeshStandardMaterial({ color: 0x111315, roughness: .92, metalness: .05 });
-  const matScope = new THREE.MeshStandardMaterial({ color: 0x1a1e22, roughness: .34, metalness: .74 });
-  const matGlass = new THREE.MeshStandardMaterial({ color: 0x0b1a22, roughness: .06, metalness: .3, emissive: 0x123b4a, emissiveIntensity: .3 });
+  const std = o => { const m = new THREE.MeshStandardMaterial(o); m.fog = false; return m; };
+  const matSteel = std({ color: 0x2c3138, roughness: .32, metalness: .85, envMapIntensity: 1.35 });
+  const matDark = std({ color: 0x14171b, roughness: .5, metalness: .6, envMapIntensity: 1.1 });
+  const matRubber = std({ color: 0x0e1012, roughness: .95, metalness: .04 });
+  const matScope = std({ color: 0x191d21, roughness: .3, metalness: .78, envMapIntensity: 1.3 });
+  const matGlass = std({ color: 0x0a1c26, roughness: .05, metalness: .35, emissive: 0x164a60, emissiveIntensity: .35 });
+  const matGlove = gloveMat();
 
-  const add = (m, x, y, z, rx, ry, rz) => { m.position.set(x, y, z); if (rx) m.rotation.x = rx; if (ry) m.rotation.y = ry; if (rz) m.rotation.z = rz; m.castShadow = false; m.receiveShadow = true; gunSniper.add(m); return m; };
+  /* —— 涂装贴图:白底 + 紫/品红/青色闪电块 + 深色分缝 + JIMAO 字样 —— */
+  const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 256;
+  const cx = cv.getContext('2d');
+  cx.fillStyle = '#e9e8ee'; cx.fillRect(0, 0, 1024, 256);
+  const blobs = ['#7a35c8', '#a03fd8', '#5b2bb0', '#c74be0', '#3fb6d8', '#e8d24a'];
+  for (let i = 0; i < 34; i++) {
+    const x = (i * 137.3) % 1024, y = (i * 71.7) % 256, w = 60 + ((i * 29) % 130), h = 16 + ((i * 13) % 44);
+    cx.save(); cx.translate(x, y); cx.rotate(-0.55 + ((i * 7) % 10) * 0.05);
+    cx.fillStyle = blobs[i % blobs.length]; cx.globalAlpha = .82;
+    cx.beginPath(); cx.moveTo(-w / 2, -h / 2); cx.lineTo(w / 2, -h / 2 + 6); cx.lineTo(w / 2 - 26, h / 2); cx.lineTo(-w / 2 + 20, h / 2 - 4); cx.closePath(); cx.fill();
+    cx.restore();
+  }
+  cx.globalAlpha = 1;
+  cx.strokeStyle = 'rgba(20,22,28,.55)'; cx.lineWidth = 2;
+  for (const x of [150, 420, 700, 900]) { cx.beginPath(); cx.moveTo(x, 0); cx.lineTo(x - 18, 256); cx.stroke(); }
+  cx.fillStyle = '#1b1d24'; cx.font = '700 30px "Barlow Condensed", "Microsoft YaHei", sans-serif';
+  cx.fillText('JIMAO · 长铳', 470, 60);
+  const camo = new THREE.CanvasTexture(cv);
+  camo.wrapS = camo.wrapT = THREE.RepeatWrapping;
+  camo.repeat.set(1, 1 / .22); camo.offset.set(.534, .13 / .22);
+  camo.colorSpace = THREE.SRGBColorSpace; camo.anisotropy = 4;
+  const matChassis = std({ color: 0xffffff, map: camo, roughness: .5, metalness: .18, envMapIntensity: 1.15 });
+
+  const add = (m, x, y, z, rx, ry, rz) => { m.position.set(x, y, z); if (rx) m.rotation.x = rx; if (ry) m.rotation.y = ry; if (rz) m.rotation.z = rz; m.castShadow = false; m.receiveShadow = true; m.frustumCulled = false; gunSniper.add(m); return m; };
   const box = (w, h, d, mat, x, y, z, rx, ry, rz) => add(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat), x, y, z, rx, ry, rz);
   const cyl = (rt, rb, len, seg, mat, x, y, z) => add(new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, len, seg), mat), x, y, z, Math.PI / 2);
+  const cylX = (rt, rb, len, seg, mat, x, y, z) => add(new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, len, seg), mat), x, y, z, 0, 0, Math.PI / 2);
+  const cylY = (rt, rb, len, seg, mat, x, y, z) => add(new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, len, seg), mat), x, y, z);
 
-  // —— 一体式 chassis:侧面轮廓(含拇指孔)沿厚度挤出 ——
+  // —— 一体式枪托:侧面轮廓(含拇指孔)沿厚度挤出 ——
   const sp = new THREE.Shape();
   const P = [
-    [.440, .060],   // 枪尾上
-    [.452, .030],
-    [.448, -.010],  // 枪尾下
-    [.380, -.022],
-    [.190, -.022],  // 托底
-    [.120, -.115],  // 握把后下
-    [.058, -.128],  // 握把底
-    [.020, -.098],  // 握把前
-    [.004, -.030],  // 扳机护圈前
-    [-.060, -.024], // 护木底
-    [-.500, -.026],
-    [-.530, -.008], // 护木前端上翘
-    [-.530, .022],
-    [-.360, .030],  // 机匣托座
-    [-.120, .030],
-    [.060, .030],
-    [.210, .052],   // 托腮板下沿
-    [.300, .086],
-    [.410, .086],
+    [.440, .060], [.452, .030], [.448, -.010], [.380, -.022], [.190, -.022],
+    [.120, -.115], [.058, -.128], [.020, -.098], [.004, -.030], [-.060, -.024],
+    [-.500, -.026], [-.530, -.008], [-.530, .022], [-.360, .030], [-.120, .030],
+    [.060, .030], [.210, .052], [.300, .086], [.410, .086],
   ];
   sp.moveTo(P[0][0], P[0][1]);
   for (let i = 1; i < P.length; i++) sp.lineTo(P[i][0], P[i][1]);
@@ -4843,64 +4892,63 @@ function buildSniper() {
   const chassisGeo = new THREE.ExtrudeGeometry(sp, { depth: .050, bevelEnabled: true, bevelSize: .0035, bevelThickness: .0035, bevelSegments: 2, steps: 1 });
   chassisGeo.rotateY(-Math.PI / 2);       // 长度方向转到 -z(负号:否则枪托会翻到枪口端)
   chassisGeo.translate(.025, 0, 0);       // 厚度居中
-  const chassis = new THREE.Mesh(chassisGeo, matChassis);
-  chassis.castShadow = false; chassis.receiveShadow = true;
-  gunSniper.add(chassis);
-
-  // 侧面压板细节:握把纹 + 三颗螺钉
+  add(new THREE.Mesh(chassisGeo, matChassis), 0, 0, 0);
+  // 握把防滑纹 + 侧面螺钉
   for (let i = 0; i < 5; i++) box(.004, .006, .026, matDark, .027, -.055 - i * .014, .088, .38);
-  for (const [z2, y2] of [[.34, .070], [.16, .018], [-.20, .012]]) {
-    for (const sx of [-1, 1]) cyl(.005, .005, .006, 8, matSteel, sx * .0265, y2, z2);
-  }
-  // 黑色托腮板(架在 chassis 顶部)
+  for (const [z2, y2] of [[.34, .070], [.16, .018], [-.20, .012], [-.44, .004]]) for (const sx of [-1, 1]) cylX(.005, .005, .006, 8, matSteel, sx * .0265, y2, z2);
+  // 黑色托腮板 + 后坐垫 + 托底纹
   box(.044, .020, .150, matRubber, 0, .094, .315);
   box(.030, .026, .050, matDark, 0, .082, .250);
-  // 尾部后坐垫
   box(.052, .105, .028, matRubber, 0, .028, .462);
-  // 托底调节旋钮
-  cyl(.014, .014, .014, 10, matSteel, 0, -.020, .430);
-  // 托底防滑纹(横肋)
   for (let i = 0; i < 5; i++) box(.054, .006, .006, matRubber, 0, .058 - i * .016, .474);
-  // 背带环:前护木下方 + 枪托底部
+  cylY(.014, .014, .014, 10, matSteel, 0, -.020, .430);
+  // 背带环
   for (const [z2, y2] of [[-.395, -.030], [.395, -.020]]) {
     const ring = new THREE.Mesh(new THREE.TorusGeometry(.010, .0025, 6, 12), matSteel);
-    ring.position.set(0, y2, z2); ring.rotation.y = Math.PI / 2;
-    gunSniper.add(ring);
+    ring.position.set(0, y2, z2); ring.rotation.y = Math.PI / 2; gunSniper.add(ring);
   }
 
-  // —— 圆柱机匣(比 chassis 略高) ——
-  cyl(.023, .023, .330, 14, matSteel, 0, .052, .040);
-  box(.036, .010, .320, matDark, 0, .078, .040);   // 顶部导轨
+  // —— 圆柱机匣 + 顶部导轨 + 抛壳口 ——
+  cyl(.023, .023, .330, 16, matSteel, 0, .052, .040);
+  box(.036, .010, .320, matDark, 0, .078, .040);
   for (let i = 0; i < 12; i++) box(.040, .005, .008, matSteel, 0, .084, .190 - i * .027);
-  box(.005, .016, .050, matDark, .0235, .060, .105); // 抛壳口
-
-  // —— 长枪管 + 5 道环槽 ——
-  cyl(.0135, .0155, .470, 12, matDark, 0, .052, -.355);
-  for (let i = 0; i < 5; i++) cyl(.0168, .0168, .004, 12, matSteel, 0, .052, -.420 - i * .036);
-  // —— 制退器:粗筒 + 左侧三组排气口(相机看得到的那一侧) ——
-  cyl(.0225, .024, .086, 12, matDark, 0, .052, -.622);
-  for (let i = 0; i < 3; i++) {
-    box(.008, .014, .012, matSteel, -.0238, .052, -.600 - i * .020);
-    box(.008, .014, .012, matSteel, .0238, .052, -.600 - i * .020);
+  box(.005, .016, .050, matDark, .0235, .060, .105);
+  // 枪机护套(拉栓时跟着后退)
+  sniperBolt = new THREE.Group();
+  sniperBolt.position.set(0, .052, 0);        // 旋转轴 = 枪管轴线
+  {
+    const shroud = new THREE.Mesh(new THREE.CylinderGeometry(.0125, .0125, .12, 12), matDark);
+    shroud.rotation.x = Math.PI / 2; shroud.position.set(0, .004, .150);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(.008, .008, .066, 8), matSteel);
+    stem.rotation.z = Math.PI / 2; stem.position.set(.048, .006, .088);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(.019, 14, 12), matDark);
+    knob.position.set(.084, .006, .088);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(.011, .011, .012, 10), matSteel);
+    collar.rotation.z = Math.PI / 2; collar.position.set(.020, .006, .088);
+    sniperBolt.add(shroud, stem, knob, collar);
   }
-  cyl(.0195, .0195, .012, 12, matSteel, 0, .052, -.668);
-  // —— 镜筒遮阳罩(物镜往前伸一截) ——
-  cyl(.0335, .0335, .072, 16, matScope, 0, .130, -.272);
-  cyl(.0355, .0355, .010, 16, matDark, 0, .130, -.308);
+  gunSniper.add(sniperBolt);
 
-  // —— 折叠两脚架:贴在护木下方,向后收 ——
+  // —— 凹槽长枪管 + 方体制退器 ——
+  cyl(.0135, .0155, .470, 14, matDark, 0, .052, -.355);
+  for (let i = 0; i < 5; i++) cyl(.0168, .0168, .004, 14, matSteel, 0, .052, -.420 - i * .036);
+  box(.040, .030, .090, matDark, 0, .052, -.628);
+  for (let i = 0; i < 3; i++) {
+    box(.044, .012, .012, matSteel, 0, .052, -.602 - i * .022);
+  }
+  cyl(.017, .017, .012, 12, matSteel, 0, .052, -.676);
+
+  // —— 折叠两脚架 ——
   for (const sx of [-1, 1]) {
     const leg = new THREE.Mesh(new THREE.CylinderGeometry(.0065, .0065, .26, 6), matSteel);
-    leg.position.set(sx * .022, -.045, -.430);
-    leg.rotation.x = Math.PI / 2 - .12; leg.rotation.z = sx * .10;
+    leg.position.set(sx * .022, -.045, -.430); leg.rotation.x = Math.PI / 2 - .12; leg.rotation.z = sx * .10;
     gunSniper.add(leg);
     const foot = new THREE.Mesh(new THREE.CylinderGeometry(.011, .011, .012, 8), matRubber);
-    foot.position.set(sx * .032, -.060, -.552);
-    gunSniper.add(foot);
+    foot.position.set(sx * .032, -.060, -.552); gunSniper.add(foot);
   }
-  box(.030, .014, .040, matDark, 0, -.030, -.545);   // 脚架座
+  box(.030, .014, .040, matDark, 0, -.030, -.545);
 
-  // —— 下挂弹匣(独立 group,换弹时下坠) ——
+  // —— 下挂弹匣(独立 group) ——
   sniperMag = new THREE.Group();
   {
     const mb = new THREE.Mesh(new THREE.BoxGeometry(.042, .120, .078), matDark);
@@ -4919,74 +4967,136 @@ function buildSniper() {
   box(.046, .005, .006, matSteel, 0, -.032, -.022);
   box(.006, .022, .005, matDark, 0, -.018, .000, .14);
 
-  // —— 拉栓:球柄(可动的枪机) ——
-  sniperBolt = new THREE.Group();
-  sniperBolt.position.set(0, .052, 0);        // 旋转轴 = 枪管轴线,抬起时拉柄从右侧翻到上方
-  {
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(.008, .008, .066, 8), matSteel);
-    stem.rotation.z = Math.PI / 2; stem.position.set(.048, .006, .088);
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(.019, 12, 10), matDark);
-    knob.position.set(.084, .006, .088);
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(.011, .011, .012, 10), matSteel);
-    collar.rotation.z = Math.PI / 2; collar.position.set(.020, .006, .088);
-    sniperBolt.add(stem, knob, collar);
+  // —— 大倍镜:镜座 / 镜筒 / 物镜喇叭口 / 目镜橡胶罩 / 旋钮 / 顶部测距屏 ——
+  for (const z2 of [.130, -.060]) {
+    box(.032, .046, .026, matDark, 0, .100, z2);
+    cylX(.006, .006, .038, 8, matSteel, 0, .112, z2);
   }
-  gunSniper.add(sniperBolt);
-  // —— 弹壳(拉栓时抛出):挂在场景里做自由落体,不跟枪走 ——
-  sniperShell = new THREE.Mesh(new THREE.CylinderGeometry(.0055, .0062, .052, 8),
-    new THREE.MeshStandardMaterial({ color: 0xd8b256, roughness: .26, metalness: .9, envMapIntensity: 1.6, emissive: 0x3a2a08, emissiveIntensity: .8 }));
-  sniperShell.visible = false;
-  sniperShell.castShadow = false;
-  scene.add(sniperShell);
+  cyl(.0165, .0165, .200, 18, matScope, 0, .130, -.010);   // 中段
+  cyl(.0300, .0220, .150, 20, matScope, 0, .130, -.170);   // 物镜喇叭口
+  cyl(.0335, .0335, .014, 20, matDark, 0, .130, -.246);
+  cyl(.0335, .0335, .070, 20, matScope, 0, .130, -.290);   // 遮阳罩
+  cyl(.0195, .0230, .110, 20, matScope, 0, .130, .120);    // 目镜段
+  cyl(.0275, .0275, .034, 20, matRubber, 0, .130, .192);   // 目镜橡胶罩
+  for (const z2 of [-.088, .062]) cyl(.0255, .0255, .012, 18, matSteel, 0, .130, z2);
+  cylY(.0195, .0195, .022, 16, matDark, 0, .158, -.010);    // 俯仰旋钮
+  cylY(.0205, .0205, .008, 16, matSteel, 0, .172, -.010);
+  cylX(.0155, .0155, .020, 14, matDark, .030, .130, -.010); // 风偏旋钮
+  cylX(.0165, .0165, .006, 14, matSteel, .042, .130, -.010);
+  const front = new THREE.Mesh(new THREE.CircleGeometry(.0295, 24), matGlass);
+  front.position.set(0, .130, -.3255); front.rotation.y = Math.PI; gunSniper.add(front);
+  const rear = new THREE.Mesh(new THREE.CircleGeometry(.0225, 24), matGlass);
+  rear.position.set(0, .130, .2095); gunSniper.add(rear);
+  // 测距液晶屏:镜筒顶上的一块小屏
+  const lcdCv = document.createElement('canvas'); lcdCv.width = 256; lcdCv.height = 128;
+  sniperLcdCtx = lcdCv.getContext('2d');
+  sniperLcdTex = new THREE.CanvasTexture(lcdCv);
+  sniperLcdTex.colorSpace = THREE.SRGBColorSpace;
+  box(.064, .050, .022, matDark, 0, .176, .070, -.32);
+  sniperLcdMesh = new THREE.Mesh(new THREE.PlaneGeometry(.056, .040), new THREE.MeshBasicMaterial({ map: sniperLcdTex, fog: false }));
+  sniperLcdMesh.position.set(0, .178, .0815); sniperLcdMesh.rotation.x = -.32;
+  gunSniper.add(sniperLcdMesh);
+  drawSniperLcd(null);
 
-  // —— 镜座(前后两块) + 大倍镜(物镜粗 / 目镜细) ——
-  box(.032, .042, .026, matDark, 0, .098, .130);
-  box(.032, .042, .026, matDark, 0, .098, -.060);
-  cyl(.030, .030, .150, 16, matScope, 0, .130, -.160);   // 物镜筒
-  cyl(.0195, .0195, .120, 16, matScope, 0, .130, .120);  // 目镜筒
-  cyl(.0165, .0165, .190, 14, matScope, 0, .130, -.010); // 中段
-  cyl(.0345, .0345, .014, 16, matDark, 0, .130, -.232);  // 物镜前圈
-  cyl(.0235, .0235, .016, 16, matDark, 0, .130, .182);   // 目镜后圈
-  for (const z2 of [-.088, -.010, .062]) cyl(.0255, .0255, .010, 16, matSteel, 0, .130, z2);  // 调节环
-  cyl(.0195, .0195, .016, 14, matDark, 0, .156, -.010);  // 顶部旋钮
-  cyl(.0155, .0155, .014, 12, matDark, .030, .130, -.010, 0, 0, Math.PI / 2);
-  const front = new THREE.Mesh(new THREE.CircleGeometry(.0305, 20), matGlass);
-  front.position.set(0, .130, -.2395); front.rotation.y = Math.PI; gunSniper.add(front);
-  const rear = new THREE.Mesh(new THREE.CircleGeometry(.0195, 20), matGlass);
-  rear.position.set(0, .130, .1905); gunSniper.add(rear);
-
-  // —— 侧挂激光模块(挂左侧,第一人称看得见) ——
+  // —— 侧挂激光模块(挂左侧,第一人称看得见) + 绿色激光线 ——
   box(.022, .022, .050, matDark, -.0335, .028, -.230);
   {
-    const win = new THREE.Mesh(new THREE.CircleGeometry(.007, 10), new THREE.MeshBasicMaterial({ color: 0xff2c16 }));
-    win.rotation.y = -Math.PI / 2; win.position.set(-.0448, .028, -.246);
-    gunSniper.add(win);
+    const win = new THREE.Mesh(new THREE.CircleGeometry(.007, 10), new THREE.MeshBasicMaterial({ color: 0x38ff6a, fog: false }));
+    win.rotation.y = -Math.PI / 2; win.position.set(-.0448, .028, -.246); gunSniper.add(win);
   }
 
-  // —— 左手:静止握护木,换弹时去抓弹匣 ——
+  // —— 双手:复用步枪的 SLGUN 手套(手指 / 袖口 / 缝线) ——
+  const quat = (x, y, z) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z));
+  const localDir = (q, v, mirror) => {
+    const o = new THREE.Vector3(v[0], v[1], v[2]).normalize().applyQuaternion(q.clone().invert());
+    if (mirror) o.x *= -1;
+    return [o.x, o.y, o.z];
+  };
+  const handMesh = geo => { const m = new THREE.Mesh(geo, matGlove); m.castShadow = false; m.receiveShadow = true; m.frustumCulled = false; return m; };
+  const pivot = new THREE.Vector3(0, -.015, -.055);
+  const pose = (q, p) => ({ q: q.clone(), p: new THREE.Vector3(p[0], p[1], p[2]).sub(pivot.clone().applyQuaternion(q)) });
+  const shift = (P0, dx, dy, dz, altQ) => ({ q: altQ ? altQ.clone() : P0.q.clone(), p: P0.p.clone().add(new THREE.Vector3(dx, dy, dz)) });
+
+  // 左手:腰射托护木
+  const qL = quat(0, 0, Math.PI / 2).multiply(quat(.06, 0, 0));
+  const handL = SLGUN.hands({
+    mirror: true,
+    fingers: [[1.27, 1.42, .75, .02], [1.3, 1.45, .75, 0], [1.3, 1.45, .75, -.02], [1.33, 1.45, .75, -.05]],
+    thumb: [localDir(qL, [0, .25, -.97], true), localDir(qL, [.05, .1, -.99], true), localDir(qL, [0, 0, -1], true)],
+    forearm: localDir(qL, [-.5, -.35, .79], true), sleeve: .34,
+  });
   sniperHand = new THREE.Group();
-  {
-    const matGlove2 = vmFabric(0x232622), matSleeve2 = vmFabric(0x1f2634);
-    const palm = new THREE.Mesh(new THREE.BoxGeometry(.070, .080, .100), matGlove2);
-    palm.position.set(.004, .010, .012); palm.rotation.x = .30;
-    const fore = new THREE.Mesh(new THREE.BoxGeometry(.080, .080, .255), matSleeve2);
-    fore.position.set(.024, -.058, .150); fore.rotation.x = .56;
-    sniperHand.add(palm, fore);
-  }
-  sniperHand.position.copy(SN_HAND_REST);
+  sniperHand.add(handMesh(handL.fabric));
   gunSniper.add(sniperHand);
+  const qMag = quat(0, 0, Math.PI / 2).multiply(quat(.12, 0, 0));
+  const lRest = pose(qL, [-.012, -.052, -.270]);
+  const lAtMag = pose(qMag, [-.0135, -.135, .128]);
+  snL = {
+    rest: lRest,
+    atMag: lAtMag,
+    low: shift(lAtMag, -.03, -.03, .01),
+    fetch: shift(lAtMag, -.08, -.32, .16, qMag.clone().multiply(quat(-.5, 0, .25))),
+    tap: shift(lAtMag, 0, -.02, .004),
+  };
+  sniperHand.position.copy(snL.rest.p);
+  sniperHand.quaternion.copy(snL.rest.q);
+
+  // 右手:平时在画外右下,拉栓时伸到拉栓柄
+  const qR = quat(-.5, 0, -.9);
+  const handR = SLGUN.hands({
+    mirror: false,
+    fingers: [[.9, 1.35, .8, 0], [.62, 1.72, .8, 0], [.68, 1.7, .8, -.03], [.74, 1.66, .8, -.09]],
+    thumb: [localDir(qR, [-.85, .05, -.5]), localDir(qR, [-.6, -.05, -.8]), localDir(qR, [-.05, -.2, -.97])],
+    forearm: localDir(qR, [.62, -.5, .6]), sleeve: .34,
+  });
+  sniperHandR = new THREE.Group();
+  sniperHandR.add(handMesh(handR.fabric));
+  gunSniper.add(sniperHandR);
+  const rAtBolt = pose(qR, [.094, .060, .092]);   // 掌心压在拉栓球头上
+  snR = {
+    out: shift(rAtBolt, .30, -.22, .20),
+    atBolt: rAtBolt,
+    back: shift(rAtBolt, 0, 0, .135),
+  };
+  sniperHandR.position.copy(snR.out.p);
+  sniperHandR.quaternion.copy(snR.out.q);
+
+  // —— 弹壳(拉栓时抛出):挂在场景里做自由落体 ——
+  sniperShell = new THREE.Mesh(new THREE.CylinderGeometry(.0055, .0062, .052, 8),
+    std({ color: 0xd8b256, roughness: .26, metalness: .9, envMapIntensity: 1.6, emissive: 0x3a2a08, emissiveIntensity: .8 }));
+  sniperShell.visible = false; sniperShell.castShadow = false;
+  scene.add(sniperShell);
 
   // —— 枪口锚点 / 枪口焰 ——
-  muzzle3 = new THREE.Object3D(); muzzle3.position.set(0, .052, -.615); gunSniper.add(muzzle3);
+  muzzle3 = new THREE.Object3D(); muzzle3.position.set(0, .052, -.690); gunSniper.add(muzzle3);
   muzzleFlash3 = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTex, color: 0xffd8a8, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-  muzzleFlash3.scale.set(.3, .3, 1); muzzleFlash3.visible = false;
+  muzzleFlash3.scale.set(.34, .34, 1); muzzleFlash3.visible = false;
   muzzle3.add(muzzleFlash3);
 
-  gunSniper.traverse(o => { o.castShadow = false; o.receiveShadow = true; if (o.material) o.material.fog = false; });
+  gunSniper.traverse(o => { o.castShadow = false; o.receiveShadow = true; if (o.material && o.material.isMeshStandardMaterial) o.material.fog = false; });
   gunSniper.position.set(.16, -.16, -.40);
   gunSniper.visible = false;
   viewModelLayer(gunSniper);
   viewRig.add(gunSniper);
+}
+
+/* 测距屏:显示准星附近最近敌人的距离(没有目标时显示 ---) */
+function drawSniperLcd(dist) {
+  const g = sniperLcdCtx; if (!g) return;
+  const W = 256, H = 128;
+  const grd = g.createLinearGradient(0, 0, 0, H);
+  grd.addColorStop(0, '#2f6fd0'); grd.addColorStop(1, '#143a86');
+  g.fillStyle = grd; g.fillRect(0, 0, W, H);
+  g.strokeStyle = 'rgba(210,235,255,.55)'; g.lineWidth = 2; g.strokeRect(6, 6, W - 12, H - 12);
+  g.fillStyle = '#d6ecff';
+  g.font = '700 54px "Barlow Condensed", Consolas, monospace';
+  g.textAlign = 'right'; g.textBaseline = 'middle';
+  g.fillText(dist == null ? '----' : String(Math.round(dist)).padStart(4, '0'), W - 46, 68);
+  g.font = '700 30px "Barlow Condensed", Consolas, monospace';
+  g.fillText('M', W - 16, 76);
+  g.textAlign = 'left'; g.font = '600 18px "Barlow Condensed", Consolas, monospace';
+  g.fillText('RNG', 16, 30);
+  sniperLcdTex.needsUpdate = true;
 }
 
 function ejectSniperShell() {
@@ -5004,6 +5114,118 @@ function ejectSniperShell() {
   shellSpin = rand(14, 24);
   sniperShell.visible = true;
 }
+
+/* 关键帧插值:[t, pose] 列表,按时间取当前段并用 ss 平滑 */
+const _snq = new THREE.Quaternion(), _snp = new THREE.Vector3();
+function snTrack(KF, t) {
+  let i = 0;
+  while (i < KF.length - 2 && t > KF[i + 1][0]) i++;
+  const A = KF[i], B = KF[i + 1];
+  const k = ss(0, 1, (t - A[0]) / Math.max(1e-4, B[0] - A[0]));
+  _snp.lerpVectors(A[1].p, B[1].p, k);
+  _snq.slerpQuaternions(A[1].q, B[1].q, k);
+  return k;
+}
+
+/* 长铳全部动作编排:换弹(翻枪 → 左手换匣 → 回腰射 → 右手拉栓)与每发后的栓动 */
+function updateSniperAnim(dt) {
+  SN_POSE.p[0] = SN_POSE.p[1] = SN_POSE.p[2] = 0;
+  SN_POSE.r[0] = SN_POSE.r[1] = SN_POSE.r[2] = 0;
+  if (!gunSniper || !snL || !snR) return;
+
+  // 测距屏刷新
+  sniperLcdT -= dt;
+  if (sniperLcdT <= 0) {
+    sniperLcdT = .4;
+    let best = null, bestA = .985;
+    for (const e of enemies) {
+      if (e.dead || !e.pos) continue;
+      _v1.set(e.pos.x, e.pos.y + 1.2, e.pos.z).sub(camera.position);
+      const d = _v1.length(); if (d < 1) continue;
+      const a = _v1.normalize().dot(camera.getWorldDirection(_v2));
+      if (a > bestA) { bestA = a; best = d; }
+    }
+    drawSniperLcd(best);
+  }
+
+  if (reloading) {
+    /* —— 换弹:照《三角洲行动》AWM 的三段式 —— */
+    const t = reloadT;
+    if (!snSnd.wasReloading) { snSnd.magOut = snSnd.magIn = snSnd.boltOpen = snSnd.boltClose = false; }
+    snSnd.wasReloading = true;
+    // ① 枪身整体左翻(镜筒顶上的测距屏转过来对着镜头),弹匣在左下露出
+    const wIn = ss(0, 1, t / .34), wOut = 1 - ss(0, 1, (t - 1.58) / .38);
+    const w = Math.min(wIn, wOut);
+    SN_POSE.p[0] = -.185 * w; SN_POSE.p[1] = .115 * w; SN_POSE.p[2] = .020 * w;
+    SN_POSE.r[0] = .34 * w; SN_POSE.r[1] = -.42 * w; SN_POSE.r[2] = 1.22 * w;
+    // 换弹音:每个动作一次,采样没加载好就退回合成音
+    if (!snSnd.magOut && t >= .40) { snSnd.magOut = true; AudioFX.bolt(false); }   // 拔匣:合成金属咔哒
+    if (!snSnd.magIn && t >= 1.22) { snSnd.magIn = true; AudioFX.bolt(true); }     // 推匣到位
+    if (!snSnd.boltOpen && t >= 2.06) { snSnd.boltOpen = true; if (!AudioFX.sample('awm-bolt-open', { gain: 1 })) AudioFX.bolt(false); }
+    if (!snSnd.boltClose && t >= 2.70) { snSnd.boltClose = true; if (!AudioFX.sample('awm-bolt-close', { gain: 1 })) AudioFX.bolt(true); }
+    // ② 弹匣:0.40 拔出 → 0.62 掉落 → 1.05 带新匣上来 → 1.30 到位
+    let my = 0, mVis = true;
+    if (t > .40 && t < .62) my = -(t - .40) / .22 * .26;
+    else if (t >= .62 && t < 1.05) { mVis = false; my = -.26; }
+    else if (t >= 1.05 && t < 1.30) my = -(1 - (t - 1.05) / .25) * .26;
+    sniperMag.position.copy(sniperMagRest); sniperMag.position.y += my;
+    sniperMag.visible = mVis;
+    // ③ 左手:到弹匣 → 拔出 → 取新匣 → 推回 → 回护木
+    snTrack([
+      [0, snL.rest], [.34, snL.rest], [.42, snL.atMag], [.50, snL.atMag], [.62, snL.low],
+      [.84, snL.fetch], [.98, snL.fetch], [1.24, snL.atMag], [1.34, snL.tap], [1.40, snL.atMag],
+      [1.52, snL.low], [1.90, snL.rest], [99, snL.rest],
+    ], t);
+    sniperHand.position.copy(_snp); sniperHand.quaternion.copy(_snq);
+    // ④ 右手:从右侧伸进来拉栓(2.02 握住 → 2.22 拉到底 → 2.52 推回 → 2.80 撤出)
+    snTrack([
+      [0, snR.out], [1.86, snR.out], [2.06, snR.atBolt], [2.26, snR.back], [2.50, snR.back],
+      [2.70, snR.atBolt], [2.98, snR.out], [99, snR.out],
+    ], t);
+    sniperHandR.position.copy(_snp); sniperHandR.quaternion.copy(_snq);
+    const bp = t > 2.06 && t < 2.70 ? (t < 2.26 ? (t - 2.06) / .20 : t < 2.50 ? 1 : 1 - (t - 2.50) / .20) : 0;
+    sniperBolt.position.z = bp * .135; sniperBolt.rotation.z = bp * 1.30;
+    // 拉栓时枪身再往左压一点,方便右手够到
+    SN_POSE.r[2] += bp * .12;
+    sniperTilt = 0;
+  } else {
+    /* —— 每发后的栓动:枪身左倾 + 右手伸进来拉栓 + 抛壳 —— */
+    snSnd.wasReloading = false;
+    sniperCycle += dt;
+    const cy = clamp(sniperCycle / 0.80, 0, 1);
+    let pull = 0;
+    if (cy < .28) pull = cy / .28;
+    else if (cy < .70) pull = 1;
+    else pull = Math.max(0, 1 - (cy - .70) / .30);
+    sniperBolt.position.z = pull * .135;
+    sniperBolt.rotation.z = pull * 1.30;
+    if (!sniperSndClosed && cy >= .70) { sniperSndClosed = true; if (!AudioFX.sample('awm-bolt-close', { gain: 1 })) AudioFX.bolt(true); }
+    if (!snSnd.boltOpen && cy >= .10) { snSnd.boltOpen = true; if (!AudioFX.sample('awm-bolt-open', { gain: 1 })) AudioFX.bolt(false); }
+    if (!shellEjected && cy >= .34) { shellEjected = true; ejectSniperShell(); }
+    sniperTilt = pull * .52;
+    if (sniperCycle < .80) {
+      snTrack([
+        [0, snR.out], [.10, snR.atBolt], [.22, snR.back], [.56, snR.back],
+        [.68, snR.atBolt], [.80, snR.out], [99, snR.out],
+      ], sniperCycle);
+      sniperHandR.position.copy(_snp); sniperHandR.quaternion.copy(_snq);
+    } else {
+      sniperHandR.position.copy(snR.out.p); sniperHandR.quaternion.copy(snR.out.q);
+    }
+    sniperMag.position.copy(sniperMagRest); sniperMag.visible = true;
+    sniperHand.position.copy(snL.rest.p); sniperHand.quaternion.copy(snL.rest.q);
+  }
+  // 弹壳物理
+  if (shellLife > 0 && sniperShell) {
+    shellLife -= dt;
+    shellVel.y -= 6.4 * dt;
+    sniperShell.position.addScaledVector(shellVel, dt);
+    sniperShell.rotation.x += shellSpin * dt;
+    sniperShell.rotation.z += shellSpin * .35 * dt;
+    if (shellLife <= 0) sniperShell.visible = false;
+  }
+}
+
 function buildPistol() {
   gunPistol = new THREE.Group();
   /* 「几猫短刃」= 照原版 PAC-9 的拆件思路拼的战术手枪:
@@ -5053,14 +5275,40 @@ function buildPistol() {
     new THREE.MeshStandardMaterial({ map: texGunPlate('几猫短刃', 'JIMAO POCKET ARMS', 'CAL 9×19   SN JM-00227', '几猫突击队制式'), roughness: .45, metalness: .55 }));
   plateP.position.set(-.0272, .012, -.165); plateP.rotation.y = -Math.PI / 2;
   gunPistol.add(plateP);
-  // 右手:握住握把
-  const matGlove = vmFabric(0x181c24);
-  const matSleeve = vmFabric(0x1f2634);
-  handPistol = new THREE.Mesh(new THREE.BoxGeometry(.072, .095, .115), matGlove);
-  handPistol.position.set(.004, -.075, -.048); handPistol.rotation.set(.21, 0, .02);
+  // 双手:和步枪/长铳同一套 SLGUN 手套(带手指、袖口、缝线),右手握把、左手托握
+  const matGlove = gloveMat();
+  const quat = (x, y, z) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z));
+  const localDir = (q, v, mirror) => {
+    const o = new THREE.Vector3(v[0], v[1], v[2]).normalize().applyQuaternion(q.clone().invert());
+    if (mirror) o.x *= -1;
+    return [o.x, o.y, o.z];
+  };
+  const handMesh = geo => { const m = new THREE.Mesh(geo, matGlove); m.castShadow = false; m.receiveShadow = true; m.frustumCulled = false; return m; };
+  const pivot = new THREE.Vector3(0, -.015, -.055);
+  const place = (grp, q, p) => { grp.quaternion.copy(q); grp.position.copy(new THREE.Vector3(p[0], p[1], p[2]).sub(pivot.clone().applyQuaternion(q))); };
+  /* 右手:用和步枪/长铳左手同一套朝向(手背 + 袖口朝向镜头),否则掌心会正对镜头,
+     看起来像另一只手 */
+  const qR = quat(0, 0, -Math.PI / 2).multiply(quat(.06, 0, 0));
+  const handR = SLGUN.hands({
+    mirror: false,
+    fingers: [[1.27, 1.42, .75, .02], [1.3, 1.45, .75, 0], [1.3, 1.45, .75, -.02], [1.33, 1.45, .75, -.05]],
+    thumb: [localDir(qR, [0, .25, -.97]), localDir(qR, [.05, .1, -.99]), localDir(qR, [0, 0, -1])],
+    forearm: localDir(qR, [.5, -.35, .79]), sleeve: .34,
+  });
+  handPistol = new THREE.Group();
+  handPistol.add(handMesh(handR.fabric));
+  place(handPistol, qR, [.018, -.072, -.052]);    // 握把:实测在 z≈-0.05、y -0.05~-0.14
   gunPistol.add(handPistol);
-  forePistol = new THREE.Mesh(new THREE.BoxGeometry(.088, .088, .30), matSleeve);
-  forePistol.position.set(.028, -.115, .115); forePistol.rotation.x = .52;
+  const qL = quat(0, 0, Math.PI / 2).multiply(quat(.06, 0, 0));
+  const handL = SLGUN.hands({
+    mirror: true,
+    fingers: [[1.27, 1.42, .75, .02], [1.3, 1.45, .75, 0], [1.3, 1.45, .75, -.02], [1.33, 1.45, .75, -.05]],
+    thumb: [localDir(qL, [0, .25, -.97], true), localDir(qL, [.05, .1, -.99], true), localDir(qL, [0, 0, -1], true)],
+    forearm: localDir(qL, [-.5, -.35, .79], true), sleeve: .34,
+  });
+  forePistol = new THREE.Group();
+  forePistol.add(handMesh(handL.fabric));
+  place(forePistol, qL, [-.030, -.118, -.036]);   // 左手从左下托住握把
   gunPistol.add(forePistol);
   muzzle2 = new THREE.Object3D(); muzzle2.position.set(0, .014, -.30); gunPistol.add(muzzle2);
   muzzleFlash2 = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTex, color: 0xffd090, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
@@ -5116,8 +5364,7 @@ function dressPistol(gltf) {
   plateP.position.set(.1418, .05, -.05);   // 铭牌贴套筒左侧(顶点投影标定)
   plateP.rotation.y = -Math.PI / 2;
   plateP.scale.setScalar(1.3);
-  handPistol.position.set(0, -.05, .12);   // 手握握把(枪尾下方)
-  forePistol.position.set(.02, -.09, .16);
+  // 手套已经按握把位置摆好,这里不再挪动
   viewModelLayer(gunPistol);
 }
 function loadGunModels() {
@@ -5215,7 +5462,7 @@ function shoot() {
     recoilHeat = Math.min(1, recoilHeat + .38);
     recoilPitch += .034 + rand(0, .006);
     gunKick = 1.75;
-    sniperCycle = 0; sniperSndClosed = false; shellEjected = false;
+    sniperCycle = 0; sniperSndClosed = false; shellEjected = false; snSnd.boltOpen = false;
     AudioFX.bolt(false);
   } else {
     recoilHeat = Math.min(1, recoilHeat + .11);
@@ -5246,7 +5493,7 @@ function shoot() {
   muzzleLight.intensity = 30;
   spawnCasing();
   if (curWeapon === 'rifle') AudioFX.shot();
-  else if (curWeapon === 'sniper') AudioFX.shotSniper();
+  else if (curWeapon === 'sniper') { if (!AudioFX.sample('awm-shot', { gain: 1 })) AudioFX.shotSniper(); }
   else AudioFX.shotPistol();
   // 枪声惊动周围敌人
   for (const e of enemies) {
@@ -5476,76 +5723,14 @@ function updateGun(dt) {
   const t = ss(0, 1, adsT);
   const base = [lerp(P.hip.p[0], P.ads.p[0], t), lerp(P.hip.p[1], P.ads.p[1], t), lerp(P.hip.p[2], P.ads.p[2], t)];
   const rot = [lerp(P.hip.r[0], P.ads.r[0], t), lerp(P.hip.r[1], P.ads.r[1], t), lerp(P.hip.r[2], P.ads.r[2], t)];
-  /* 长铳的换弹编排:弹匣下坠取出 → 空窗(换新匣) → 回位 → 拉栓上膛。
-     步枪那套(updatePacParts)是 PAC-9 专属的左手/弹匣轨道,长铳单独做 */
-  if (isSniper && sniperMag) {
-    if (reloading) {
-      const rp = clamp(reloadT / reloadDur, 0, 1);
-      let my = 0, mVis = true;
-      if (rp > .14 && rp < .30) my = -(rp - .14) / .16 * .24;
-      else if (rp >= .30 && rp < .70) { mVis = false; my = -.24; }
-      else if (rp >= .70 && rp < .86) my = -(1 - (rp - .70) / .16) * .24;
-      sniperMag.position.copy(sniperMagRest); sniperMag.position.y += my;
-      sniperMag.visible = mVis;
-      // 拉栓:后半段往后拉再推回
-      const bp = clamp((rp - .80) / .20, 0, 1);
-      const pull = bp < .5 ? bp / .5 : (1 - (bp - .5) / .5);
-      if (sniperBolt) { sniperBolt.position.z = pull * .062; sniperBolt.rotation.z = pull * .45; }
-      // 左手:0.12 到弹匣 → 0.30 拉下 → 0.45 停 → 0.70 推新匣 → 0.86 回护木
-      if (sniperHand) {
-        const KF = [
-          [0.00, SN_HAND_REST.x, SN_HAND_REST.y, SN_HAND_REST.z],
-          [0.12, 0.000, -0.105, -0.020],
-          [0.30, 0.000, -0.330, -0.020],
-          [0.45, 0.000, -0.330, -0.020],
-          [0.70, 0.000, -0.100, -0.020],
-          [0.86, SN_HAND_REST.x, SN_HAND_REST.y, SN_HAND_REST.z],
-          [1.00, SN_HAND_REST.x, SN_HAND_REST.y, SN_HAND_REST.z],
-        ];
-        let i = 0;
-        while (i < KF.length - 2 && rp > KF[i + 1][0]) i++;
-        const A = KF[i], B = KF[i + 1];
-        const k = ss(0, 1, (rp - A[0]) / Math.max(1e-4, B[0] - A[0]));
-        sniperHand.position.set(
-          lerp(A[1], B[1], k),
-          lerp(A[2], B[2], k),
-          lerp(A[3], B[3], k)
-        );
-      }
-    } else {
-      sniperMag.position.copy(sniperMagRest);
-      sniperMag.visible = true;
-      if (sniperBolt) { sniperBolt.position.z = 0; sniperBolt.rotation.z = 0; }
-      if (sniperHand) sniperHand.position.copy(SN_HAND_REST);
-    }
-  }
-  /* 长铳每发后的栓动:0.62s 内拉柄后拉→推回,枪身同步右倾+下沉(换弹时不重复播,
-     换弹本身有独立的拉栓段) */
-  if (isSniper && !reloading) {
-    sniperCycle += dt;
-    const cy = clamp(sniperCycle / 0.80, 0, 1);
-    let pull = 0;
-    if (cy < .28) pull = cy / .28;
-    else if (cy < .70) pull = 1;
-    else pull = Math.max(0, 1 - (cy - .70) / .30);
-    if (sniperBolt) {
-      sniperBolt.position.z = pull * .135;      // 行程 13.5cm
-      sniperBolt.rotation.z = pull * 1.30;      // 抬起约 74°
-    }
-    if (!sniperSndClosed && cy >= .70) { sniperSndClosed = true; AudioFX.bolt(true); }
-    if (!shellEjected && cy >= .34) { shellEjected = true; ejectSniperShell(); }
-    if (shellLife > 0 && sniperShell) {
-      shellLife -= dt;
-      shellVel.y -= 6.4 * dt;
-      sniperShell.position.addScaledVector(shellVel, dt);
-      sniperShell.rotation.x += shellSpin * dt;
-      sniperShell.rotation.z += shellSpin * .35 * dt;
-      if (shellLife <= 0) sniperShell.visible = false;
-    }
-    sniperTilt = pull * .52;                    // 枪身左倾约 30°(枪顶倒向画面左,露出拉栓侧)
-  } else {
+  /* 长铳的全部动作(换弹三段式 / 每发栓动 / 抛壳 / 双手)都在 updateSniperAnim 里 */
+  if (isSniper) updateSniperAnim(dt);
+  else {
+    SN_POSE.p[0] = SN_POSE.p[1] = SN_POSE.p[2] = 0;
+    SN_POSE.r[0] = SN_POSE.r[1] = SN_POSE.r[2] = 0;
     sniperTilt = 0;
-    if (!isSniper && sniperBolt) { sniperBolt.position.z = 0; sniperBolt.rotation.z = 0; }
+    if (sniperBolt) { sniperBolt.position.z = 0; sniperBolt.rotation.z = 0; }
+    if (sniperMag) { sniperMag.position.copy(sniperMagRest); sniperMag.visible = true; }
   }
   // 冲刺:枪斜挎到胸前(原版 tu 叠加量 p[-.035,.004,.03] / r[-.04,.62,.26]),阻尼 9/s
   const wantSprint = !!player.sprinting && !adsHold && !reloading && adsT < .4;
@@ -5566,30 +5751,37 @@ function updateGun(dt) {
   let ry = 0, rz = Math.sin(player.bobT) * bobAmp * .4;
   let off = [0, 0, 0], add = [0, 0, 0];   // 换弹附加位移 / 旋转
   if (reloading) {
-    if (isRifle || isSniper) {
+    if (isRifle) {
       // 原版:进 0.3s、出 0.4s 两个平滑窗口下压翻转;空仓再多一段拉机柄的俯仰 + 滚转
       const out = 1 - ss(0, 1, (reloadT - (reloadDur - .46)) / .4);
       const w = Math.min(ss(0, 1, reloadT / .3), out);
       const rack = reloadEmpty ? ss(0, 1, (reloadT - 1.62) / .3) * out : 0;
       off = PAC_POSE.reload.p.map(v => v * w);
       add = [PAC_POSE.reload.r[0] * w - .16 * rack, PAC_POSE.reload.r[1] * w, PAC_POSE.reload.r[2] * w + .62 * rack];
-    } else {
+    } else if (!isSniper) {
       const dip = ss(0, .22, reloadT / reloadDur) * (1 - ss(.82, 1, reloadT / reloadDur));
       rx -= .55 * dip; rz += .3 * dip;
     }
   }
   g.position.set(
-    base[0] + Math.sin(player.bobT) * bobAmp * .6 + off[0],
-    base[1] + Math.abs(Math.cos(player.bobT)) * bobAmp + breath + swapDip + off[1],
-    base[2] + gunKick * .05 + off[2]
+    base[0] + Math.sin(player.bobT) * bobAmp * .6 + off[0] + SN_POSE.p[0],
+    base[1] + Math.abs(Math.cos(player.bobT)) * bobAmp + breath + swapDip + off[1] + SN_POSE.p[1],
+    base[2] + gunKick * .05 + off[2] + SN_POSE.p[2]
   );
-  g.rotation.set(rot[0] + rx + add[0], rot[1] + ry + add[1], rot[2] + rz + add[2] + sniperTilt);
+  g.rotation.set(
+    rot[0] + rx + add[0] + SN_POSE.r[0],
+    rot[1] + ry + add[1] + SN_POSE.r[1],
+    rot[2] + rz + add[2] + SN_POSE.r[2] + sniperTilt
+  );
   if (isSniper && sniperTilt > 0) { g.position.y -= sniperTilt * .09; g.position.z += sniperTilt * .04; g.position.x -= sniperTilt * .05; }
   // 原版视图模型不挂灯、只吃环境反射:步枪关掉手枪用的补光,只留 pacHemi 暖天光(强度可为 0)
-  viewKey.visible = !isRifle || PAC_LIGHT.key > 0;
-  viewKey.intensity = isRifle ? 1.6 * PAC_LIGHT.key : 1.6;
-  viewHemi.visible = !isRifle;
-  pacHemi.visible = isRifle && PAC_LIGHT.hemi > 0;
+  /* 三把枪的视图模型共用同一套光照(步枪的暖天光 pacHemi)。
+     之前手枪/长铳走 viewKey + viewHemi 的冷光,同一只手套在不同武器下会一个偏橄榄黄、
+     一个偏青绿,看起来不像同一只手 */
+  viewKey.visible = PAC_LIGHT.key > 0;
+  viewKey.intensity = 1.6 * PAC_LIGHT.key;
+  viewHemi.visible = false;
+  pacHemi.visible = PAC_LIGHT.hemi > 0;
   pacHemi.intensity = PAC_LIGHT.hemi;
   if (isRifle) updatePacParts(dt);
   // 手枪 CC0 枪模:ADS 时枪体下沉 + 略缩,避让近裁剪面;双手渐隐
@@ -5598,12 +5790,7 @@ function updateGun(dt) {
     jmModel.position.set(.184 - adsT * .064, -.01 - adsT * .17, -.058);
     jmModel.scale.setScalar(.042 * (1 - adsT * .15));
     const handOp = Math.max(0, 1 - adsT * 1.2);
-    for (const hm of [handPistol, forePistol]) {
-      if (!hm) continue;
-      hm.visible = handOp > .02;
-      hm.material.transparent = true;
-      hm.material.opacity = handOp;
-    }
+    for (const hm of [handPistol, forePistol]) if (hm) hm.visible = handOp > .02;
   }
   // 准星
   if (scopeEl) {
@@ -6557,6 +6744,11 @@ function setPhase(p) {
 }
 function startGame() {
   AudioFX.init(); AudioFX.resume();
+  /* 长铳的换弹/拉栓声:实录音频(路径相对脚本解析,部署到子目录也不会错) */
+  try {
+    const base = new URL('../jimao/audio/', import.meta.url).href;
+    for (const n of ['awm-shot', 'awm-bolt-open', 'awm-bolt-close']) AudioFX.loadSample(n, base + n + '.mp3');
+  } catch (e) { console.warn('[jimao] 长铳音频路径解析失败', e); }
   resetGame();
   const menuEl = $('jm-menu');
   menuEl.classList.add('jm-exit');
@@ -6814,6 +7006,8 @@ let lastT = performance.now();
 let nowSec = 0;
 function loop(t) {
   requestAnimationFrame(loop);
+  // 调试:冻结实时循环,只由 __jm.tick(dt) 推进(截图核对动画用)
+  if (window.__jmFreeze) { lastT = t; return; }
   const dt = Math.min(.05, Math.max(0, (t - lastT) / 1000)); // 时间戳倒退(异常环境)时按 0 处理,防止 NaN/负数渗入动画
   lastT = t;
   nowSec = t / 1000;
@@ -6905,14 +7099,14 @@ function warmViewModels() {
   };
   compile(gun, false);
   if (gunSniper) compile(gunSniper, false);
-  if (gunPistol) compile(gunPistol, true);
+  if (gunPistol) compile(gunPistol, false);
   // 完整渲一帧(菜单状态下枪是隐藏的,临时显示)
   const vis = [gun.visible, gunPistol ? gunPistol.visible : false];
   const menuShot = phase.cur === 'menu';
   gun.visible = curWeapon === 'rifle';
   if (gunPistol) gunPistol.visible = curWeapon === 'pistol';
   syncViewModel();
-  viewKey.visible = viewHemi.visible = curWeapon !== 'rifle';
+  viewKey.visible = viewHemi.visible = false; pacHemi.visible = PAC_LIGHT.hemi > 0; pacHemi.intensity = PAC_LIGHT.hemi;
   try { renderFrame(); } catch (e) { console.warn('[jimao] 视角模型预热渲染失败(不影响游戏)', e); }
   if (menuShot) { gun.visible = vis[0]; if (gunPistol) gunPistol.visible = vis[1]; }
 }
@@ -7024,7 +7218,7 @@ boot().catch(err => {
 /* 供自动化测试与调参使用 */
 window.__jm = {
   game, player, enemies, relays, supplies, keys, shoot, startReload, settings, EXTRACT, decals,
-  gun: () => gun, pistol: () => gunPistol, sniper: () => gunSniper, shell: () => sniperShell,
+  gun: () => gun, pistol: () => gunPistol, sniper: () => gunSniper, shell: () => sniperShell, snd: n => AudioFX.hasSample(n),
   weapon: w => switchWeapon(w), unlockSniper() { sniperUnlocked = true; WEAPONS.sniper.mag = 5; WEAPONS.sniper.reserve = 15; },
   // PAC-9 调参 / 自检:环境反射强度、补光倍率、雨水湿度、部件状态
   pac(o = {}) {
