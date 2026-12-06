@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -33,7 +34,7 @@ from core.config import (
     app_settings,
     validate_model_payload,
 )
-from core.llm import MissingAPIKeyError, chat_json
+from core.llm import MissingAPIKeyError, ModelOutputError, chat_json
 from core.management import management_bp
 from core.prompts import (
     RAG_PROMPT,
@@ -64,6 +65,11 @@ from core.users import UserStore
 
 
 bp = Blueprint("main", __name__)
+
+CLASSROOM_SAMPLE_FILENAMES = (
+    "Remote_Blood_Pressure_Management_RCT.txt",
+    "MoodAngels_Psychiatry_Diagnosis.pdf",
+)
 
 
 def _workspace_for(user_id: int) -> DocumentStore:
@@ -135,6 +141,8 @@ def protect_state_changing_requests():
     expected = session.get("csrf_token")
     if submitted and expected and hmac.compare_digest(str(submitted), str(expected)):
         return None
+    if request.endpoint == "main.login_submit":
+        return redirect(url_for("main.login", expired="1"), code=303)
     if _api_request():
         return jsonify({"error": "会话校验失败，请刷新页面后重试"}), 400
     abort(400, description="会话校验失败")
@@ -385,19 +393,32 @@ def _summary_needs_repair(
 def _chat_json_with_retry(messages: list[dict[str, str]]) -> dict[str, Any]:
     try:
         return chat_json(messages)
-    except ValueError:
-        return chat_json(
-            messages
-            + [
-                {
-                    "role": "user",
-                    "content": (
-                        "上一次响应不是合法JSON。请严格按既定字段重新输出，"
-                        "只返回一个完整JSON对象，不要添加解释、前言或Markdown代码块。"
+    except ModelOutputError as exc:
+        retry_tokens = min(max(exc.max_tokens * 2, 4096), 8000)
+        strict_messages = messages + [
+            {
+                "role": "user",
+                "content": (
+                    "上一次响应不是合法JSON或内容被截断。请严格按既定字段重新输出，"
+                    "保持内容精简，只返回一个完整JSON对象，"
+                    "不要添加解释、前言或Markdown代码块。"
+                ),
+            }
+        ]
+        try:
+            return chat_json(strict_messages, max_tokens=retry_tokens)
+        except ModelOutputError as retry_exc:
+            if retry_exc.truncated:
+                raise ModelOutputError(
+                    (
+                        "模型连续两次输出被截断，请提高该模型的 Max Tokens，"
+                        "或确认推理服务允许更大的输出长度"
                     ),
-                }
-            ]
-        )
+                    finish_reason=retry_exc.finish_reason,
+                    truncated=True,
+                    max_tokens=retry_exc.max_tokens,
+                ) from retry_exc
+            raise
 
 
 @bp.get("/login")
@@ -407,7 +428,11 @@ def login():
     return render_template(
         "login.html",
         csrf_token=_csrf_token(),
-        error="",
+        error=(
+            "登录页面已过期，请重新输入用户名和密码。"
+            if request.args.get("expired") == "1"
+            else ""
+        ),
         username="",
         next_url=_safe_next_url(request.args.get("next", "")),
     )
@@ -632,6 +657,50 @@ def upload_documents():
             errors.append(f"{original_name}: {exc}")
     status = 200 if saved else 400
     return jsonify({"documents": saved, "errors": errors}), status
+
+
+@bp.post("/api/documents/examples")
+def import_classroom_examples():
+    sample_dir = Path(current_app.config["CLASSROOM_SAMPLES_DIR"])
+    existing_filenames = {
+        str(document.get("filename", ""))
+        for document in g.document_store.load_documents()
+    }
+    imported = []
+    skipped = []
+    errors = []
+    for filename in CLASSROOM_SAMPLE_FILENAMES:
+        if filename in existing_filenames:
+            skipped.append(filename)
+            continue
+        source = sample_dir / filename
+        if not source.is_file():
+            errors.append(f"{filename}: 示例文件不存在")
+            continue
+        temporary = (
+            g.document_store.upload_dir
+            / f"example-{uuid.uuid4().hex}{source.suffix.lower()}"
+        )
+        try:
+            shutil.copyfile(source, temporary)
+            document = g.document_store.ingest_file(temporary, filename)
+        except (OSError, ValueError) as exc:
+            temporary.unlink(missing_ok=True)
+            errors.append(f"{filename}: {exc}")
+            continue
+        existing_filenames.add(filename)
+        imported.append(
+            {
+                "document_id": document["document_id"],
+                "title": document["title"],
+                "pages": document["pages"],
+                "chunks": len(document["chunks"]),
+            }
+        )
+    status = 200 if imported or skipped else 400
+    return jsonify(
+        {"documents": imported, "skipped": skipped, "errors": errors}
+    ), status
 
 
 @bp.delete("/api/documents/<document_id>")
@@ -978,6 +1047,13 @@ def create_app(
             "PAPER_SECRET_KEY 未设置，当前使用临时密钥；服务重启后所有登录会话会失效。"
         )
     settings["DATA_DIR"] = Path(str(settings["DATA_DIR"])).resolve()
+    settings.setdefault(
+        "CLASSROOM_SAMPLES_DIR",
+        Path(app.root_path) / "samples" / "classroom",
+    )
+    settings["CLASSROOM_SAMPLES_DIR"] = Path(
+        str(settings["CLASSROOM_SAMPLES_DIR"])
+    ).resolve()
     settings["SESSION_COOKIE_NAME"] = "paper_session"
     app.config.update(settings)
     app.config.setdefault("PAPER_LOGIN_ENABLED", True)

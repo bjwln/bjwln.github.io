@@ -31,6 +31,7 @@ code_dir: downloads/code
 i18n_dir: :lang
 skip_render:
   - train/** # 秋日无限列车(The Golden Line)的自包含页面:不套主题外壳,原样拷贝
+  - baitongxue/** # 双圣诞树切换页及两套自包含动画:不套主题外壳
 
 # Writing
 new_post_name: :title.md # File name of new posts

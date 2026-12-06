@@ -203,6 +203,21 @@ async function main() {
     );
     const dashboardTitle = await evaluate("document.title");
     const desktopDashboard = await screenshot("paper-dashboard-desktop.png");
+    await evaluate(
+      `document.getElementById("import-classroom-examples").click()`
+    );
+    await waitFor(
+      async () => {
+        const count = await evaluate(
+          "Number.parseInt(document.getElementById('document-count').textContent, 10) || 0"
+        );
+        return count >= 2;
+      },
+      "classroom examples"
+    );
+    const classroomImportMessage = await evaluate(
+      "document.getElementById('upload-message').textContent"
+    );
 
     await evaluate(`document.querySelector('[data-tab="model"]').click()`);
     await waitFor(
@@ -301,6 +316,7 @@ async function main() {
     const report = {
       loginTitle,
       dashboardTitle,
+      classroomImportMessage,
       uploadMessage,
       mobileLoginOverflow,
       mobileDashboardOverflow,

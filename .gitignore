@@ -9,8 +9,10 @@ _multiconfig.yml
 .claude/settings.local.json
 # Generated files that should not be tracked
 index.html
+!paper-app/templates/index.html
 # 秋日无限列车的自包含页面(上游构建产物就叫 index.html)要进仓库,不受上一行影响
 !source/train/index.html
+!source/baitongxue/index.html
 search.json
 blogInfoList.json
 yarn-error.log

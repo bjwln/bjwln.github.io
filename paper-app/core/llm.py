@@ -15,22 +15,73 @@ class MissingAPIKeyError(RuntimeError):
     pass
 
 
+class ModelOutputError(ValueError):
+    def __init__(
+        self,
+        message: str,
+        *,
+        finish_reason: str = "",
+        truncated: bool = False,
+        max_tokens: int = 0,
+    ) -> None:
+        super().__init__(message)
+        self.finish_reason = finish_reason
+        self.truncated = truncated
+        self.max_tokens = max_tokens
+
+
+def _message_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict):
+                text = item.get("text") or item.get("content")
+                if isinstance(text, str):
+                    parts.append(text)
+        return "\n".join(parts).strip()
+    return str(content or "").strip()
+
+
+def _parse_json_object(text: str) -> dict[str, Any] | None:
+    decoder = json.JSONDecoder()
+    for index, character in enumerate(text):
+        if character != "{":
+            continue
+        try:
+            value, _end = decoder.raw_decode(text[index:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            return value
+    return None
+
+
 def parse_json_block(content: str) -> dict[str, Any]:
-    text = content.strip()
-    fenced = re.search(r"```(?:json)?\s*(.*?)\s*```", text, flags=re.DOTALL)
-    if fenced:
-        text = fenced.group(1).strip()
+    text = str(content or "").lstrip("\ufeff").strip()
     try:
         return json.loads(text)
-    except json.JSONDecodeError as exc:
-        start = text.find("{")
-        end = text.rfind("}")
-        if start >= 0 and end > start:
-            try:
-                return json.loads(text[start : end + 1])
-            except json.JSONDecodeError:
-                pass
-        raise ValueError("模型没有返回有效JSON，请稍后重试") from exc
+    except json.JSONDecodeError:
+        pass
+
+    for fenced in re.finditer(
+        r"```(?:json)?\s*(.*?)\s*```", text, flags=re.DOTALL
+    ):
+        candidate = fenced.group(1).strip()
+        try:
+            value = json.loads(candidate)
+        except json.JSONDecodeError:
+            value = _parse_json_object(candidate)
+        if isinstance(value, dict):
+            return value
+
+    value = _parse_json_object(text)
+    if isinstance(value, dict):
+        return value
+    raise ValueError("模型没有返回有效JSON，请稍后重试")
 
 
 def current_model_config() -> ModelConfig:
@@ -38,11 +89,17 @@ def current_model_config() -> ModelConfig:
     return config
 
 
-def chat_json(messages: list[dict[str, str]]) -> dict[str, Any]:
+def chat_json(
+    messages: list[dict[str, str]], *, max_tokens: int | None = None
+) -> dict[str, Any]:
     settings = current_model_config()
     if not settings.configured:
         raise MissingAPIKeyError("服务器尚未配置模型")
 
+    output_tokens = min(
+        max(int(max_tokens or settings.max_tokens), 256),
+        8000,
+    )
     headers = {"Content-Type": "application/json"}
     if settings.api_key:
         headers["Authorization"] = f"Bearer {settings.api_key}"
@@ -50,7 +107,7 @@ def chat_json(messages: list[dict[str, str]]) -> dict[str, Any]:
         "model": settings.model,
         "messages": messages,
         "temperature": settings.temperature,
-        "max_tokens": settings.max_tokens,
+        "max_tokens": output_tokens,
     }
     try:
         response = requests.post(
@@ -61,7 +118,9 @@ def chat_json(messages: list[dict[str, str]]) -> dict[str, Any]:
         )
         response.raise_for_status()
         data = response.json()
-        content = data["choices"][0]["message"]["content"]
+        choice = data["choices"][0]
+        content = _message_text(choice["message"]["content"])
+        finish_reason = str(choice.get("finish_reason") or "").strip().lower()
     except requests.HTTPError as exc:
         status = exc.response.status_code if exc.response is not None else "unknown"
         current_app.logger.warning("Model request failed with HTTP status %s", status)
@@ -71,4 +130,24 @@ def chat_json(messages: list[dict[str, str]]) -> dict[str, Any]:
         raise RuntimeError("模型请求失败，请检查模型地址或网络连接") from exc
     except (KeyError, IndexError, ValueError) as exc:
         raise RuntimeError(f"模型响应解析失败：{exc}") from exc
-    return parse_json_block(content)
+    try:
+        return parse_json_block(content)
+    except ValueError as exc:
+        current_app.logger.warning(
+            "Model output JSON parse failed (finish_reason=%s, max_tokens=%s, chars=%s)",
+            finish_reason or "unknown",
+            output_tokens,
+            len(content),
+        )
+        if finish_reason == "length":
+            raise ModelOutputError(
+                "模型输出达到 Max Tokens 上限，内容被截断",
+                finish_reason=finish_reason,
+                truncated=True,
+                max_tokens=output_tokens,
+            ) from exc
+        raise ModelOutputError(
+            "模型没有返回有效JSON，请稍后重试",
+            finish_reason=finish_reason,
+            max_tokens=output_tokens,
+        ) from exc

@@ -10,7 +10,7 @@ import requests
 
 import app as app_module
 from core.config import ModelConfig
-from core.llm import chat_json
+from core.llm import ModelOutputError, chat_json, parse_json_block
 from core.user_model_settings import user_model_preference_store
 
 
@@ -72,8 +72,14 @@ def test_login_requires_csrf_and_supports_logout(app, client):
     rejected = client.post(
         "/login",
         data={"username": "student01", "password": PASSWORD},
+        follow_redirects=False,
     )
-    assert rejected.status_code == 400
+    assert rejected.status_code == 303
+    assert rejected.headers["Location"].endswith("/login?expired=1")
+
+    expired_page = client.get(rejected.headers["Location"])
+    assert expired_page.status_code == 200
+    assert "登录页面已过期".encode("utf-8") in expired_page.data
 
     accepted = login(client)
     assert accepted.status_code == 302
@@ -148,6 +154,52 @@ def test_document_workspaces_are_isolated(app, client):
     assert len(uploads_b) == 1
     assert "Alpha" in uploads_a[0].read_text(encoding="utf-8")
     assert "Beta" in uploads_b[0].read_text(encoding="utf-8")
+
+
+def test_classroom_examples_are_imported_per_user_without_duplicates(app, client):
+    user_a = create_user(app, "student01")
+    user_b = create_user(app, "student02")
+    assert login(client, "student01").status_code == 302
+
+    imported = client.post(
+        "/api/documents/examples",
+        headers=auth_headers(client),
+    )
+    assert imported.status_code == 200
+    payload = imported.get_json()
+    assert len(payload["documents"]) == 2
+    assert not payload["skipped"]
+    assert not payload["errors"]
+    imported_filenames = {
+        item["filename"]
+        for item in client.get("/api/documents").get_json()["documents"]
+    }
+    assert imported_filenames == {
+        "Remote_Blood_Pressure_Management_RCT.txt",
+        "MoodAngels_Psychiatry_Diagnosis.pdf",
+    }
+
+    repeated = client.post(
+        "/api/documents/examples",
+        headers=auth_headers(client),
+    )
+    assert repeated.status_code == 200
+    assert len(repeated.get_json()["skipped"]) == 2
+    assert len(client.get("/api/documents").get_json()["documents"]) == 2
+
+    client_b = app.test_client()
+    assert login(client_b, "student02").status_code == 302
+    assert client_b.get("/api/documents").get_json()["documents"] == []
+
+    data_dir = Path(app.config["DATA_DIR"])
+    documents_a = list(
+        (data_dir / "users" / str(user_a["id"]) / "documents").glob("*.json")
+    )
+    documents_b = list(
+        (data_dir / "users" / str(user_b["id"]) / "documents").glob("*.json")
+    )
+    assert len(documents_a) == 2
+    assert documents_b == []
 
 
 def test_export_files_are_isolated(app, client):
@@ -442,6 +494,93 @@ def test_model_connection_errors_do_not_expose_default_model_address(
     assert base_url not in message
     assert secret not in message
     assert "网络连接" in message
+
+
+def test_json_parser_accepts_explanatory_text_and_fenced_json():
+    parsed = parse_json_block(
+        '下面是结果：\n```json\n{"answer": "ok", "nested": {"value": 1}}\n```\n'
+        "以上为结构化结果。"
+    )
+    assert parsed == {"answer": "ok", "nested": {"value": 1}}
+
+    embedded = parse_json_block(
+        '模型说明：已完成分析。\n{"answer": "ok", "items": [1, 2]}\n'
+        "如果还有问题请继续提问。"
+    )
+    assert embedded == {"answer": "ok", "items": [1, 2]}
+
+
+def test_chat_json_marks_length_finish_reason_as_truncated(
+    app, monkeypatch
+):
+    calls = []
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "choices": [
+                    {
+                        "message": {"content": '{"answer": "incomplete"'},
+                        "finish_reason": "length",
+                    }
+                ]
+            }
+
+    def fake_post(_url, *, json, headers, timeout):
+        calls.append({"json": json, "headers": headers, "timeout": timeout})
+        return FakeResponse()
+
+    monkeypatch.setattr("core.llm.requests.post", fake_post)
+    monkeypatch.setattr(
+        "core.llm.current_model_config",
+        lambda: ModelConfig(
+            base_url="http://model.private/v1",
+            model="test-model",
+            api_key="test-key",
+            temperature=0.1,
+            max_tokens=2200,
+            timeout=30,
+        ),
+    )
+    with app.test_request_context("/"):
+        with pytest.raises(ModelOutputError) as error:
+            chat_json(
+                [{"role": "user", "content": "test"}],
+                max_tokens=4096,
+            )
+
+    assert error.value.truncated is True
+    assert error.value.finish_reason == "length"
+    assert error.value.max_tokens == 4096
+    assert calls[0]["json"]["max_tokens"] == 4096
+
+
+def test_summary_json_retry_increases_truncated_output_budget(monkeypatch):
+    calls = []
+
+    def fake_chat_json(messages, *, max_tokens=None):
+        calls.append({"messages": messages, "max_tokens": max_tokens})
+        if len(calls) == 1:
+            raise ModelOutputError(
+                "内容被截断",
+                finish_reason="length",
+                truncated=True,
+                max_tokens=2200,
+            )
+        return {"key_results": ["结果"]}
+
+    monkeypatch.setattr(app_module, "chat_json", fake_chat_json)
+    result = app_module._chat_json_with_retry(
+        [{"role": "user", "content": "总结论文"}]
+    )
+
+    assert result == {"key_results": ["结果"]}
+    assert calls[0]["max_tokens"] is None
+    assert calls[1]["max_tokens"] == 4400
+    assert "保持内容精简" in calls[1]["messages"][-1]["content"]
 
 
 def test_security_headers_and_robots(client):

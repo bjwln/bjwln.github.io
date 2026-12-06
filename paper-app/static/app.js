@@ -474,6 +474,31 @@ async function uploadFiles() {
   }
 }
 
+async function importClassroomExamples() {
+  const button = document.getElementById("import-classroom-examples");
+  button.disabled = true;
+  button.textContent = "正在导入...";
+  setMessage("upload-message", "正在解析课堂示例论文...");
+  try {
+    const data = await api("/api/documents/examples", { method: "POST" });
+    await loadDocuments();
+    const imported = data.documents.map((document) => document.title).join("、");
+    const skipped = data.skipped.length ? `；已存在 ${data.skipped.length} 篇` : "";
+    const errors = data.errors.length ? `；失败：${data.errors.join("；")}` : "";
+    const summary = imported ? `已导入：${imported}` : "课堂示例已在文献库中";
+    setMessage(
+      "upload-message",
+      `${summary}${skipped}${errors}`,
+      data.errors.length ? "error" : "success"
+    );
+  } catch (error) {
+    setMessage("upload-message", error.message, "error");
+  } finally {
+    button.disabled = false;
+    button.textContent = "导入课堂示例";
+  }
+}
+
 async function deleteDocument(id) {
   if (!confirm("确定删除这篇文献及其解析数据？")) return;
   try {
@@ -1003,6 +1028,9 @@ document.querySelectorAll(".tab").forEach((tab) => {
 });
 
 document.getElementById("upload-files").addEventListener("change", uploadFiles);
+document
+  .getElementById("import-classroom-examples")
+  .addEventListener("click", importClassroomExamples);
 document.getElementById("refresh-documents").addEventListener("click", loadDocuments);
 document.getElementById("document-table").addEventListener("change", (event) => {
   if (event.target.matches('[data-doc]')) {

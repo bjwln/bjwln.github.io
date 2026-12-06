@@ -1,0 +1,12 @@
+Remote Blood Pressure Management in Adults with Hypertension: A Randomized Trial
+
+Objective: To evaluate whether remote blood pressure management improves systolic blood pressure control among adults with hypertension.
+
+Methods: This randomized controlled trial enrolled 200 adults aged 40 to 75 years with diagnosed hypertension. Participants were assigned to remote blood pressure coaching or usual clinic care. The primary outcome was change in systolic blood pressure at 6 months.
+
+Results: The remote group had a mean systolic blood pressure reduction of 12.4 mmHg, compared with 6.8 mmHg in usual care. The adjusted between-group difference was -5.6 mmHg with 95% CI -7.8 to -3.4. Blood pressure control rate was 68% in the remote group and 52% in usual care.
+
+Conclusion: Remote blood pressure management was associated with greater systolic blood pressure reduction than usual care. Longer-term cardiovascular outcomes require further study.
+
+Limitations: The study lasted 6 months and did not measure cardiovascular events. Adherence data were self-reported.
+

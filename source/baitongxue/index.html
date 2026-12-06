@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#061228">
+  <title>圣诞树 · Snowletter</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body, main {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: #061228;
+    }
+    body { color-scheme: dark; }
+    main { position: relative; height: 100svh; }
+    iframe {
+      display: block;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      background: #061228;
+    }
+    .tree-switcher {
+      position: fixed;
+      top: max(14px, env(safe-area-inset-top));
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      gap: 4px;
+      padding: 4px;
+      border: 1px solid #97b1d75e;
+      border-radius: 8px;
+      background: #07142be8;
+      box-shadow: 0 8px 28px #02081473;
+      transform: translateX(-50%);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+    .tree-tab {
+      min-width: 88px;
+      padding: 9px 14px;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      color: #b8c8dd;
+      font: 12px/1.2 "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+      letter-spacing: .06em;
+      cursor: pointer;
+      transition: background-color .18s ease, color .18s ease, box-shadow .18s ease;
+    }
+    .tree-tab:hover {
+      color: #fff4dc;
+      background: #273850a8;
+    }
+    .tree-tab[aria-selected="true"] {
+      color: #102139;
+      background: #f1dfb8;
+      box-shadow: 0 1px 8px #e0cda866;
+    }
+    .tree-tab:focus-visible {
+      outline: 2px solid #e0cda8;
+      outline-offset: 2px;
+    }
+    @media (max-width: 420px) {
+      .tree-switcher {
+        top: max(10px, env(safe-area-inset-top));
+      }
+      .tree-tab {
+        min-width: 82px;
+        padding: 8px 11px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <nav class="tree-switcher" role="tablist" aria-label="选择圣诞树">
+      <button class="tree-tab" type="button" role="tab" aria-selected="true"
+        aria-controls="tree-frame" data-src="/baitongxue/tree-aurora.html"
+        data-title="圣诞树 1 · 极光">圣诞树 1</button>
+      <button class="tree-tab" type="button" role="tab" aria-selected="false"
+        aria-controls="tree-frame" data-src="/baitongxue/tree-snowletter.html"
+        data-title="圣诞树 2 · 雪信">圣诞树 2</button>
+    </nav>
+    <iframe id="tree-frame" title="圣诞树 1 · 极光"
+      src="/baitongxue/tree-aurora.html" allow="autoplay; fullscreen"></iframe>
+  </main>
+  <noscript>请开启 JavaScript 以切换圣诞树。</noscript>
+  <script>
+    "use strict";
+
+    const frame = document.querySelector("#tree-frame");
+    const tabs = [...document.querySelectorAll(".tree-tab")];
+
+    tabs.forEach((tab) => {
+      tab.addEventListener("click", () => {
+        if (tab.getAttribute("aria-selected") === "true") return;
+
+        tabs.forEach((item) => {
+          item.setAttribute("aria-selected", String(item === tab));
+        });
+        frame.title = tab.dataset.title;
+        frame.src = tab.dataset.src;
+        document.title = `${tab.dataset.title} · Snowletter`;
+      });
+    });
+  </script>
+</body>
+</html>
