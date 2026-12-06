@@ -24,7 +24,7 @@
       gap: .42rem;
       z-index: 2;
     }
-    nav a, nav button {
+    nav button {
       appearance: none;
       border: 1px solid #97b1d75e;
       background: #0919329e;
@@ -35,7 +35,6 @@
       text-decoration: none;
       cursor: pointer;
     }
-    nav a:hover, nav a:focus-visible,
     nav button:hover, nav button:focus-visible,
     nav button[aria-pressed="true"] {
       background: #273850;
@@ -174,11 +173,10 @@ snow.drift({ wind: 0.12, depth: <span class="string">"far to near"</span> });
 snow.reflect(theStar);
 </pre>
     </div>
-    <nav aria-label="Animation and download">
+    <nav aria-label="Animation controls">
       <button id="music" type="button" aria-pressed="false">♪ Music</button>
       <button id="replay" type="button">↻ Replay</button>
       <button id="snow" type="button" aria-pressed="false" aria-label="Heavier snowfall">Snow +</button>
-      <a id="source" href="./tree-snowletter.html" download="snowletter.html">下载源码</a>
     </nav>
     <div class="greeting">
       <h1>Merry Christmas</h1>
