@@ -8,6 +8,7 @@ import requests
 from flask import current_app
 
 from .config import ModelConfig
+from .user_model_settings import resolve_effective_model
 
 
 class MissingAPIKeyError(RuntimeError):
@@ -33,7 +34,8 @@ def parse_json_block(content: str) -> dict[str, Any]:
 
 
 def current_model_config() -> ModelConfig:
-    return current_app.extensions["paper_model"]
+    config, _source = resolve_effective_model()
+    return config
 
 
 def chat_json(messages: list[dict[str, str]]) -> dict[str, Any]:
@@ -61,10 +63,12 @@ def chat_json(messages: list[dict[str, str]]) -> dict[str, Any]:
         data = response.json()
         content = data["choices"][0]["message"]["content"]
     except requests.HTTPError as exc:
-        detail = ""
-        if exc.response is not None:
-            detail = exc.response.text[:300]
-        raise RuntimeError(f"模型请求失败：{exc} {detail}") from exc
-    except (requests.RequestException, KeyError, IndexError, ValueError) as exc:
-        raise RuntimeError(f"模型请求或解析失败：{exc}") from exc
+        status = exc.response.status_code if exc.response is not None else "unknown"
+        current_app.logger.warning("Model request failed with HTTP status %s", status)
+        raise RuntimeError(f"模型请求失败（HTTP {status}）") from exc
+    except requests.RequestException as exc:
+        current_app.logger.warning("Model request failed: %s", exc)
+        raise RuntimeError("模型请求失败，请检查模型地址或网络连接") from exc
+    except (KeyError, IndexError, ValueError) as exc:
+        raise RuntimeError(f"模型响应解析失败：{exc}") from exc
     return parse_json_block(content)

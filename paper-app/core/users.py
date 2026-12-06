@@ -44,11 +44,20 @@ class UserStore:
                     display_name TEXT NOT NULL,
                     password_hash TEXT NOT NULL,
                     is_active INTEGER NOT NULL DEFAULT 1,
+                    is_admin INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
                 """
             )
+            columns = {
+                str(row["name"])
+                for row in connection.execute("PRAGMA table_info(users)").fetchall()
+            }
+            if "is_admin" not in columns:
+                connection.execute(
+                    "ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0"
+                )
 
     @staticmethod
     def normalize_username(username: str) -> str:
@@ -65,10 +74,19 @@ class UserStore:
             raise ValueError(f"密码至少需要 {MIN_PASSWORD_LENGTH} 个字符")
 
     def create_user(
-        self, username: str, password: str, display_name: str | None = None
+        self,
+        username: str,
+        password: str,
+        display_name: str | None = None,
+        *,
+        is_admin: bool = False,
+        enforce_password_policy: bool = True,
     ) -> dict[str, Any]:
         normalized = self.normalize_username(username)
-        self.validate_password(password)
+        if enforce_password_policy:
+            self.validate_password(password)
+        elif not str(password or ""):
+            raise ValueError("密码不能为空")
         name = str(display_name or username).strip() or normalized
         now = _utc_now()
         try:
@@ -76,10 +94,18 @@ class UserStore:
                 cursor = connection.execute(
                     """
                     INSERT INTO users
-                        (username, display_name, password_hash, is_active, created_at, updated_at)
-                    VALUES (?, ?, ?, 1, ?, ?)
+                        (username, display_name, password_hash, is_active, is_admin,
+                         created_at, updated_at)
+                    VALUES (?, ?, ?, 1, ?, ?, ?)
                     """,
-                    (normalized, name, generate_password_hash(password), now, now),
+                    (
+                        normalized,
+                        name,
+                        generate_password_hash(password),
+                        int(is_admin),
+                        now,
+                        now,
+                    ),
                 )
                 user_id = int(cursor.lastrowid)
         except sqlite3.IntegrityError as exc:
@@ -135,11 +161,57 @@ class UserStore:
             )
         return cursor.rowcount > 0
 
+    def set_display_name(self, username: str, display_name: str) -> bool:
+        normalized = self.normalize_username(username)
+        name = str(display_name or "").strip()
+        if not name:
+            raise ValueError("显示名不能为空")
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE users SET display_name = ?, updated_at = ? WHERE username = ?",
+                (name, _utc_now(), normalized),
+            )
+        return cursor.rowcount > 0
+
+    def delete_user(self, username: str) -> bool:
+        normalized = self.normalize_username(username)
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM users WHERE username = ?", (normalized,)
+            )
+        return cursor.rowcount > 0
+
+    def ensure_admin(
+        self, username: str, password: str, display_name: str
+    ) -> dict[str, Any]:
+        existing = self.get_by_username(username)
+        if existing:
+            if not existing["is_admin"]:
+                with self._connect() as connection:
+                    connection.execute(
+                        """
+                        UPDATE users
+                        SET is_admin = 1, is_active = 1, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (_utc_now(), existing["id"]),
+                    )
+                existing = self.get_by_username(username) or existing
+            return existing
+        return self.create_user(
+            username,
+            password,
+            display_name or "系统管理员",
+            is_admin=True,
+            enforce_password_policy=False,
+        )
+
     def list_users(self) -> list[dict[str, Any]]:
         with self._connect() as connection:
             rows = connection.execute(
                 """
-                SELECT id, username, display_name, is_active, created_at, updated_at
+                SELECT id, username, display_name, is_active, is_admin,
+                       created_at, updated_at
                 FROM users
                 ORDER BY username
                 """

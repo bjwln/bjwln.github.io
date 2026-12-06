@@ -106,6 +106,21 @@ body {
   background: #344652;
 }
 
+.quiet-link {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  color: #dce8eb;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.quiet-link:hover {
+  color: #fff;
+  text-decoration: underline;
+}
+
 .badge {
   display: inline-flex;
   align-items: center;
@@ -114,6 +129,14 @@ body {
   border-radius: 15px;
   font-size: 13px;
   font-weight: 600;
+}
+
+#mode-badge {
+  display: inline-block;
+  max-width: min(440px, 58vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .badge.offline {
@@ -273,6 +296,43 @@ button:focus {
 
 .settings-grid {
   grid-template-columns: repeat(3, minmax(180px, 1fr));
+}
+
+.model-settings-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 18px;
+}
+
+.model-preset-field,
+.model-key-field,
+.model-actions {
+  grid-column: 1 / -1;
+}
+
+.model-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+
+.checkbox-row input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.65;
 }
 
 .screening-grid {
@@ -567,6 +627,7 @@ input[type="checkbox"] {
 
 @media (max-width: 900px) {
   .settings-grid,
+  .model-settings-form,
   .screening-grid,
   .export-grid,
   .definition-grid {
@@ -616,7 +677,7 @@ input[type="checkbox"] {
     border-radius: 6px;
   }
 
-  .tab:last-child {
+  .tab:last-child:nth-child(odd) {
     grid-column: 1 / -1;
   }
 
@@ -649,6 +710,10 @@ input[type="checkbox"] {
   .header-status {
     align-items: center;
     flex-direction: row;
+  }
+
+  #mode-badge {
+    max-width: calc(100vw - 36px);
   }
 
   .user-menu {

@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>系统管理 · 论文分析工作台</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}?v=20261206c">
+  <link rel="stylesheet" href="{{ url_for('static', filename='management.css') }}?v=20261206c">
+  <script src="{{ url_for('static', filename='management.js') }}?v=20261206c" defer></script>
+</head>
+<body class="management-page">
+  <header class="management-header">
+    <div class="management-brand">
+      <span class="management-mark" aria-hidden="true">管</span>
+      <div>
+        <p class="eyebrow">论文分析工作台</p>
+        <h1>系统管理</h1>
+      </div>
+    </div>
+    <div class="management-header-actions">
+      <a class="header-link" href="{{ url_for('main.index') }}">打开工作台</a>
+      <span class="admin-identity">{{ current_user.display_name }}</span>
+      <form method="post" action="{{ url_for('main.logout') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="quiet-button" type="submit">退出</button>
+      </form>
+    </div>
+  </header>
+
+  <div class="management-shell">
+    <aside class="management-sidebar" aria-label="后台导航">
+      <button class="management-nav active" type="button" data-view="accounts">
+        <span>账号管理</span>
+        <strong id="account-count">0</strong>
+      </button>
+      <button class="management-nav" type="button" data-view="model">
+        <span>模型配置</span>
+        <span class="nav-state" id="model-nav-state">未配置</span>
+      </button>
+    </aside>
+
+    <main class="management-main">
+      <div class="management-message" id="management-message" role="status" aria-live="polite"></div>
+
+      <section class="management-view active" id="accounts-view" aria-labelledby="accounts-title">
+        <div class="management-titlebar">
+          <div>
+            <p class="panel-kicker">访问与权限</p>
+            <h2 id="accounts-title">账号管理</h2>
+          </div>
+          <button class="primary" id="create-account" type="button">新建账号</button>
+        </div>
+
+        <div class="management-toolbar">
+          <label class="search-field">
+            <span>筛选账号</span>
+            <input id="account-search" type="search" placeholder="用户名或显示名" autocomplete="off">
+          </label>
+          <p>每名学生的账号和数据目录独立隔离。</p>
+        </div>
+
+        <div class="table-wrap management-table-wrap">
+          <table class="management-table">
+            <thead>
+              <tr>
+                <th>账号</th>
+                <th>显示名</th>
+                <th>状态</th>
+                <th>创建时间</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="account-rows">
+              <tr><td class="empty" colspan="5">正在读取账号...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="management-view" id="model-view" aria-labelledby="model-title" hidden>
+        <div class="management-titlebar">
+          <div>
+            <p class="panel-kicker">学生只能选择，不能修改连接信息</p>
+            <h2 id="model-title">模型预设</h2>
+          </div>
+          <span class="model-status offline" id="model-status">0 套可用</span>
+        </div>
+
+        <div class="model-preset-grid">
+          <article class="model-preset-card" data-preset-card="lab">
+            <div class="model-preset-head">
+              <div>
+                <p class="panel-kicker">预设 1</p>
+                <h3>实验室模型</h3>
+              </div>
+              <span class="model-status offline" data-preset-status>未配置</span>
+            </div>
+            <form class="model-preset-form" data-preset-id="lab">
+              <label class="toggle-row" for="lab-model-enabled">
+                <input id="lab-model-enabled" type="checkbox" data-field="enabled">
+                <span>
+                  <strong>启用此预设</strong>
+                  <small>关闭后仍可使用上传和本地检索。</small>
+                </span>
+              </label>
+              <label>接口地址
+                <input type="url" data-field="base_url" placeholder="http://host.docker.internal:11434/v1" autocomplete="url">
+              </label>
+              <label>模型名称
+                <input type="text" data-field="model" placeholder="qwen2.5:14b" autocomplete="off">
+              </label>
+              <label>API Key
+                <input type="password" data-field="api_key" autocomplete="new-password" placeholder="本地免费模型通常留空">
+              </label>
+              <label class="clear-secret">
+                <input type="checkbox" data-field="clear_api_key">
+                <span>清除已保存的 API Key</span>
+              </label>
+              <div class="model-form-footer">
+                <p data-secret-state>API Key 状态：未配置</p>
+                <button class="primary" type="submit">保存实验室模型</button>
+              </div>
+            </form>
+          </article>
+
+          <article class="model-preset-card" data-preset-card="glm">
+            <div class="model-preset-head">
+              <div>
+                <p class="panel-kicker">预设 2</p>
+                <h3>免费 GLM</h3>
+              </div>
+              <span class="model-status offline" data-preset-status>未配置</span>
+            </div>
+            <form class="model-preset-form" data-preset-id="glm">
+              <label class="toggle-row" for="glm-model-enabled">
+                <input id="glm-model-enabled" type="checkbox" data-field="enabled">
+                <span>
+                  <strong>启用此预设</strong>
+                  <small>关闭后仍可使用上传和本地检索。</small>
+                </span>
+              </label>
+              <label>接口地址
+                <input type="url" data-field="base_url" placeholder="https://open.bigmodel.cn/api/paas/v4" autocomplete="url">
+              </label>
+              <label>模型名称
+                <input type="text" data-field="model" placeholder="glm-4-flash" autocomplete="off">
+              </label>
+              <label>API Key
+                <input type="password" data-field="api_key" autocomplete="new-password" placeholder="输入 GLM API Key">
+              </label>
+              <label class="clear-secret">
+                <input type="checkbox" data-field="clear_api_key">
+                <span>清除已保存的 API Key</span>
+              </label>
+              <div class="model-form-footer">
+                <p data-secret-state>API Key 状态：未配置</p>
+                <button class="primary" type="submit">保存免费 GLM</button>
+              </div>
+            </form>
+          </article>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog class="management-dialog" id="account-dialog">
+    <form method="dialog" id="account-form">
+      <div class="dialog-head">
+        <div>
+          <p class="panel-kicker">账号资料</p>
+          <h2 id="account-dialog-title">新建账号</h2>
+        </div>
+        <button class="icon-button" type="button" data-close-dialog="account-dialog" aria-label="关闭">×</button>
+      </div>
+      <input id="account-original-username" type="hidden">
+      <label>用户名
+        <input id="account-username" type="text" minlength="3" maxlength="40" autocomplete="off" required>
+      </label>
+      <label>显示名
+        <input id="account-display-name" type="text" maxlength="80" autocomplete="off" required>
+      </label>
+      <label>密码
+        <input id="account-password" type="password" minlength="8" autocomplete="new-password">
+      </label>
+      <p class="field-hint" id="account-password-hint">新账号密码至少 8 个字符。</p>
+      <label class="toggle-row compact" for="account-active">
+        <input id="account-active" type="checkbox">
+        <span><strong>允许登录</strong></span>
+      </label>
+      <p class="dialog-error" id="account-dialog-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" data-close-dialog="account-dialog">取消</button>
+        <button class="primary" type="submit" id="account-submit">保存账号</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="management-dialog confirm-dialog" id="delete-dialog">
+    <form method="dialog">
+      <div class="dialog-head">
+        <div>
+          <p class="panel-kicker danger-text">不可撤销</p>
+          <h2>删除账号</h2>
+        </div>
+        <button class="icon-button" type="button" data-close-dialog="delete-dialog" aria-label="关闭">×</button>
+      </div>
+      <p id="delete-description"></p>
+      <p class="dialog-error" id="delete-dialog-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" data-close-dialog="delete-dialog">取消</button>
+        <button class="danger solid" type="button" id="confirm-delete">删除账号及其文献</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

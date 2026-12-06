@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <title>{{ title }} · 论文分析工作台</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}?v=20261206a">
+</head>
+<body class="login-page">
+  <main class="login-shell">
+    <section class="login-card">
+      <p class="eyebrow">访问受限</p>
+      <h1>{{ title }}</h1>
+      <p class="login-copy">{{ message }}</p>
+      <a class="download-link" href="{{ url_for('main.index') }}">返回工作台</a>
+    </section>
+  </main>
+</body>
+</html>

@@ -6,6 +6,7 @@ const state = {
   ragResults: [],
   screeningRules: {},
   screeningResults: [],
+  modelSettings: {},
 };
 
 function escapeHtml(value) {
@@ -55,14 +56,94 @@ function selectedDocumentIds() {
   return Array.from(state.selectedDocs);
 }
 
+function modelSourceLabel(source) {
+  if (source === "server" || source === "preset") return "管理员预设";
+  return "未配置模型";
+}
+
+function renderModelBadge(modelState) {
+  const badge = document.getElementById("mode-badge");
+  const configured = Boolean(modelState.model_configured);
+  const name = String(modelState.model_name || "").trim();
+  badge.textContent = configured ? (name ? `模型：${name}` : "模型已就绪") : "离线检索模式";
+  badge.className = `badge ${configured ? "online" : "offline"}`;
+  badge.title = configured
+    ? `当前模型：${name || "已配置"}（${modelSourceLabel(modelState.model_source)}）`
+    : "当前没有可用模型";
+}
+
 async function loadSession() {
   try {
     state.session = await api("/api/session");
-    const badge = document.getElementById("mode-badge");
-    badge.textContent = state.session.model_configured ? "模型已就绪" : "离线检索模式";
-    badge.className = `badge ${state.session.model_configured ? "online" : "offline"}`;
+    renderModelBadge(state.session);
   } catch (error) {
     setMessage("upload-message", error.message, "error");
+  }
+}
+
+function renderModelSettings(data) {
+  state.modelSettings = data;
+  const current = document.getElementById("model-current");
+  const presets = Array.isArray(data.presets) ? data.presets : [];
+  const selected = presets.find((preset) => preset.id === data.selected_preset_id);
+  const selectedLabel = String(selected?.label || "").trim();
+  const name = String(data.model_name || "").trim();
+  if (!data.model_configured) {
+    current.textContent = selectedLabel
+      ? `${selectedLabel}尚未配置，文献分析将进入离线检索模式。`
+      : "当前没有可用模型，文献分析将进入离线检索模式。";
+    current.className = "notice warning";
+  } else {
+    current.textContent = selectedLabel
+      ? `当前使用：${selectedLabel} · ${name || "已配置"}`
+      : `当前模型：${name || "已配置"}`;
+    current.className = "notice";
+  }
+
+  const select = document.getElementById("model-preset-select");
+  select.replaceChildren();
+  presets.forEach((preset) => {
+    const option = document.createElement("option");
+    option.value = String(preset.id || "");
+    option.textContent = preset.configured
+      ? `${preset.label || preset.id} · ${preset.model_name || "已配置"}`
+      : `${preset.label || preset.id} · 未配置`;
+    option.selected = preset.id === data.selected_preset_id;
+    select.append(option);
+  });
+  renderModelBadge(data);
+}
+
+async function loadModelSettings() {
+  try {
+    renderModelSettings(await api("/api/model-settings"));
+  } catch (error) {
+    setMessage("model-message", error.message, "error");
+  }
+}
+
+async function saveModelSettings(event) {
+  event.preventDefault();
+  const presetId = document.getElementById("model-preset-select").value;
+  if (!presetId) {
+    setMessage("model-message", "请选择模型。", "error");
+    return;
+  }
+  const button = document.getElementById("save-model-settings");
+  button.disabled = true;
+  setMessage("model-message", "正在切换模型...");
+  try {
+    const data = await api("/api/model-settings", {
+      method: "PUT",
+      body: JSON.stringify({ preset_id: presetId }),
+    });
+    state.session = { ...state.session, ...data };
+    renderModelSettings(data);
+    setMessage("model-message", "已应用所选模型。", "success");
+  } catch (error) {
+    setMessage("model-message", error.message, "error");
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -683,6 +764,7 @@ document.querySelectorAll(".tab").forEach((tab) => {
     });
     if (tab.dataset.tab === "summary") renderSummarySelection();
     if (tab.dataset.tab === "rag") renderRagSelection();
+    if (tab.dataset.tab === "model") loadModelSettings();
   });
 });
 
@@ -709,6 +791,8 @@ document.getElementById("load-screening-sample").addEventListener("click", fillS
 document.getElementById("export-summary").addEventListener("click", exportSummary);
 document.getElementById("export-rag").addEventListener("click", exportRag);
 document.getElementById("export-screening").addEventListener("click", exportScreening);
+document.getElementById("model-settings-form").addEventListener("submit", saveModelSettings);
 
 loadSession();
 loadDocuments();
+loadModelSettings();

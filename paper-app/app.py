@@ -30,6 +30,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from core.config import ModelConfig, app_settings
 from core.llm import MissingAPIKeyError, chat_json
+from core.management import management_bp
 from core.prompts import (
     RAG_PROMPT,
     SCREENING_PROMPT,
@@ -44,6 +45,12 @@ from core.rag import (
     validate_evidence,
 )
 from core.storage import DocumentStore
+from core.system_settings import ModelPresetStore
+from core.user_model_settings import (
+    effective_model_state,
+    model_settings_state,
+    save_selected_preset,
+)
 from core.users import UserStore
 
 
@@ -57,6 +64,13 @@ def _workspace_for(user_id: int) -> DocumentStore:
 
 def _api_request() -> bool:
     return request.path.startswith("/api/") or request.path.startswith("/exports/")
+
+
+def _safe_next_url(value: str) -> str:
+    candidate = str(value or "").strip()
+    if candidate.startswith("/") and not candidate.startswith("//"):
+        return candidate
+    return ""
 
 
 def _csrf_token() -> str:
@@ -95,7 +109,12 @@ def require_authenticated_user():
     if g.user is None:
         if _api_request():
             return jsonify({"error": "请先登录"}), 401
-        return redirect(url_for("main.login"))
+        return redirect(
+            url_for(
+                "main.login",
+                next=request.full_path if request.query_string else request.path,
+            )
+        )
     return None
 
 
@@ -381,6 +400,7 @@ def login():
         csrf_token=_csrf_token(),
         error="",
         username="",
+        next_url=_safe_next_url(request.args.get("next", "")),
     )
 
 
@@ -388,6 +408,7 @@ def login():
 def login_submit():
     username = str(request.form.get("username", "")).strip()
     password = str(request.form.get("password", ""))
+    next_url = _safe_next_url(request.form.get("next", ""))
     user = current_app.extensions["paper_users"].authenticate(username, password)
     if not user:
         return (
@@ -396,6 +417,7 @@ def login_submit():
                 csrf_token=_csrf_token(),
                 error="用户名或密码错误，或账号已停用。",
                 username=username,
+                next_url=next_url,
             ),
             401,
         )
@@ -404,6 +426,10 @@ def login_submit():
     session.permanent = True
     session["user_id"] = user["id"]
     session["csrf_token"] = secrets.token_urlsafe(32)
+    if next_url:
+        return redirect(next_url)
+    if user["is_admin"]:
+        return redirect(url_for("management.dashboard"))
     return redirect(url_for("main.index"))
 
 
@@ -415,11 +441,12 @@ def logout():
 
 @bp.get("/")
 def index():
+    model_state = effective_model_state()
     return render_template(
         "index.html",
         csrf_token=_csrf_token(),
         current_user=g.user,
-        model_configured=current_app.extensions["paper_model"].configured,
+        **model_state,
     )
 
 
@@ -430,24 +457,55 @@ def robots():
 
 @bp.get("/api/health")
 def health():
+    model_state = effective_model_state()
     return jsonify(
         {
             "status": "ok",
-            "model_configured": current_app.extensions["paper_model"].configured,
+            "model_configured": model_state["model_configured"],
         }
     )
 
 
 @bp.get("/api/session")
 def session_info():
+    model_state = effective_model_state()
     return jsonify(
         {
             "username": g.user["username"],
             "display_name": g.user["display_name"],
             "document_count": len(g.document_store.load_documents()),
-            "model_configured": current_app.extensions["paper_model"].configured,
+            **model_state,
         }
     )
+
+
+@bp.get("/api/model-settings")
+def get_model_settings():
+    return jsonify(model_settings_state())
+
+
+@bp.put("/api/model-settings")
+def save_model_settings():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "请求格式错误"}), 400
+    forbidden = {
+        "base_url",
+        "model",
+        "api_key",
+        "clear_api_key",
+        "use_default",
+    }.intersection(payload)
+    if forbidden:
+        return jsonify({"error": "学生只能选择模型预设，不能修改连接信息"}), 400
+    preset_id = str(payload.get("preset_id", "")).strip()
+    if not preset_id:
+        return jsonify({"error": "请选择模型预设"}), 400
+    try:
+        state = save_selected_preset(g.user["id"], preset_id)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify(state)
 
 
 @bp.get("/api/documents")
@@ -858,12 +916,27 @@ def create_app(
     if not isinstance(model_config, ModelConfig):
         raise TypeError("MODEL_CONFIG 必须是 ModelConfig")
 
-    app.extensions["paper_model"] = model_config
-    app.extensions["paper_users"] = UserStore(
-        Path(app.config["DATA_DIR"]) / "users.db"
+    model_store = ModelPresetStore(
+        Path(app.config["DATA_DIR"]) / "system.db", model_config
     )
+    app.extensions["paper_model"] = model_store.load()
+    app.extensions["paper_model_store"] = model_store
+    paper_users = UserStore(Path(app.config["DATA_DIR"]) / "users.db")
+    admin_username = str(app.config["ADMIN_USERNAME"]).strip()
+    admin_password = str(app.config["ADMIN_PASSWORD"])
+    paper_users.ensure_admin(
+        admin_username,
+        admin_password,
+        str(app.config["ADMIN_DISPLAY_NAME"]),
+    )
+    app.extensions["paper_users"] = paper_users
+    if admin_password == "123456":
+        app.logger.warning(
+            "管理员正在使用默认密码，请尽快通过 PAPER_ADMIN_PASSWORD 修改。"
+        )
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
     app.register_blueprint(bp)
+    app.register_blueprint(management_bp)
 
     @app.after_request
     def add_security_headers(response):
@@ -891,6 +964,17 @@ def create_app(
     @app.errorhandler(413)
     def request_too_large(_error):
         return jsonify({"error": "上传文件总大小不能超过 50MB"}), 413
+
+    @app.errorhandler(403)
+    def forbidden(_error):
+        return (
+            render_template(
+                "error.html",
+                title="无权访问",
+                message="当前账号没有访问这个页面的权限。",
+            ),
+            403,
+        )
 
     return app
 

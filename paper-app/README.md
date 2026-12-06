@@ -30,13 +30,15 @@ cloudflared
     v
 Gunicorn + Flask
     |
+    +-- /data/system.db                # 管理员维护的两套模型预设
     +-- /data/users.db                 # 教师管理的账号
     +-- /data/users/<user_id>/documents
     +-- /data/users/<user_id>/uploads
     +-- /data/users/<user_id>/exports
+    +-- /data/users/<user_id>/model.db  # 学生选择的模型预设 ID
 ```
 
-每个学生的文献、上传文件和导出文件都在独立的用户目录中。API 端的所有读取和写入都会先绑定当前登录用户，不开放跨用户文献 ID。
+每个学生的文献、上传文件、导出文件和模型选择都在独立的用户目录中。API 端的所有读取和写入都会先绑定当前登录用户，不开放跨用户文献 ID。
 
 ## 当前内网服务器：Cloudflare Tunnel
 
@@ -193,9 +195,54 @@ docker compose exec paper python -m core.users enable student01
 
 停用账号不会删除其数据；重新启用后仍可使用原来的文献库。
 
+## 管理后台
+
+管理员登录后访问：
+
+```text
+https://paper.tysweb.site/management
+```
+
+首次启动时会创建管理员账号：
+
+```text
+账号：admin
+密码：123456
+```
+
+这组默认凭据只用于首次交付，正式分享前必须在管理后台修改密码。也可以在
+`.env` 中通过下面的变量指定首次初始化值：
+
+```dotenv
+PAPER_ADMIN_USERNAME=admin
+PAPER_ADMIN_PASSWORD=123456
+PAPER_ADMIN_DISPLAY_NAME=系统管理员
+```
+
+环境变量只在管理员账号不存在时用于创建账号，不会在后续重启时覆盖已经修改过的密码。
+
+管理后台目前包含：
+
+- 学生账号的新增、查询、编辑、启用、停用和删除。
+- 删除账号时同时删除该账号独立的文献、上传文件和导出记录。
+- 编辑“实验室模型”和“免费 GLM”两套固定预设的模型名称、Base URL 和 API Key。
+
+两套预设保存在 Docker 数据卷中的 `system.db`，容器重建后仍然有效。
+API Key 不会返回给学生端；后台也只能看到“已保存”状态，不能回显原值。后台留空保存时会保留原 Key。
+
+学生只能在工作台的“模型设置”下拉框中选择管理员已启用的预设：
+
+- 学生不能查看或修改 Base URL、模型名称和 API Key。
+- 每名学生的预设选择独立保存在自己的 `model.db` 中。
+- 默认使用第一套已配置预设；两套均未配置时默认选择“实验室模型”。
+- 管理员更新某套预设后，选择该预设的学生会自动使用新配置。
+- 未配置时仍可使用上传和本地检索，页面会显示“离线检索模式”。
+
 ## 连接服务器上的模型
 
-模型配置只从服务器环境变量读取，学生页面不会显示地址、模型 ID 或 API Key。
+环境变量用于首次启动时初始化“实验室模型”。旧版单模型配置会自动迁移到该预设。
+“免费 GLM”默认空白，需要在 `/management` 中单独填写并启用。
+学生页面会显示当前模型名称，但不会显示 Base URL 或 API Key。
 
 在 `.env` 中配置 OpenAI 兼容接口：
 
@@ -208,7 +255,7 @@ PAPER_LLM_TIMEOUT=300
 
 `paper` 服务已配置 `host.docker.internal`，因此 4090 服务器上如果把 vLLM、Ollama 的兼容接口监听在宿主机 `8001` 端口，容器通常可以直接访问。模型名称必须与推理服务实际暴露的名称一致。
 
-修改模型配置后重启应用：
+首次部署后不需要为了切换预设重启容器；在管理后台保存后立即生效。修改环境变量中的初始值则需要重建应用：
 
 ```bash
 docker compose up -d --force-recreate paper
