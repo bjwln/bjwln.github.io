@@ -48,7 +48,8 @@ async function createArticle({ planKey, title, date, track, summary, label, tags
   if (await U.pathExists(path.join(dir, slug + '.md'))) slug = slug + '-' + Date.now().toString(36);
   const data = {
     title,
-    date: /^\d{4}-\d{2}-\d{2}$/.test(day) ? day + ' 00:00:00' : U.fmtDate(),
+    // 用中午而非午夜，避免 UTC 构建时时区换算把日期退到前一天。
+    date: /^\d{4}-\d{2}-\d{2}$/.test(day) ? day + ' 12:00:00' : U.fmtDate(),
     research: plan.key || planKey,
     research_order: order,
   };

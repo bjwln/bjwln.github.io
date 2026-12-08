@@ -127,6 +127,7 @@ async function main() {
 
   r = await api('/api/posts/' + encodeURIComponent('research/科研测试Xtmp'));
   check('md 已生成且 frontmatter 正确', r.status === 200 && r.data.data.title === '科研测试Xtmp' && r.data.data.research === planKey && typeof r.data.data.research_order === 'number', r.data.data);
+  check('科研文章日期使用中午时间避免 UTC 跨日', r.data.data.date === '2026-01-02 12:00:00', r.data.data.date);
   check('同名资源文件夹已创建', r.status === 200 && Array.isArray(r.data.assets));
 
   r = await api('/api/research/articles', { json: { planKey, title: '科研测试Xtmp' } });
