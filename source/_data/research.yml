@@ -103,7 +103,7 @@ plans:
         order: 0
       - date: 2026-11-03
         title: Prompt优化
-        track: methods
+        track: system
         summary: Coordination Mechanism Design
         link: Coordination Mechanism Design
         label: Coordination Mechanism Design
