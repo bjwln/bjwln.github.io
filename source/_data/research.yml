@@ -89,8 +89,6 @@ plans:
     tracks:
       - key: research
         axis_label: 文献支撑
-      - key: methods
-        axis_label: 方法
       - key: system
         axis_label: 系统
     timeline:
