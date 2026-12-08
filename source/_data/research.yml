@@ -136,4 +136,11 @@ plans:
         link: 多科室临床任务和评测设计-系统架构参考
         label: 多科室临床任务和评测设计-系统架构参考
         order: 5
+      - date: 2026-12-08
+        title: TyAgents
+        track: system
+        summary: 旨在阶段性汇报项目功能与进度
+        link: TyAgents
+        label: TyAgents
+        order: 6
     unlimited: true
