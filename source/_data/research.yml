@@ -120,7 +120,7 @@ plans:
         track: research
         summary: NeurIPS2025_MoodAngels_Retrieval-augmented_Multi-agent_Psychiatry_Diagnosis
         link: 用于精神诊断的检索增强多智能体
-        label: RAG参考论文
+        label: 用于精神诊断的检索增强多智能体-RAG参考
         order: 3
       - date: 2026-11-26
         title: Add_RAG
@@ -129,4 +129,11 @@ plans:
         link: Add RAG
         label: 添加RAG功能
         order: 4
+      - date: 2026-12-08
+        title: 多科室临床任务和评测设计-系统架构参考
+        track: ''
+        summary: 'ClinicalLab: Aligning Agents for Multi-Departmental Clinical Diagnostics in the Real World'
+        link: 多科室临床任务和评测设计-系统架构参考
+        label: 多科室临床任务和评测设计-系统架构参考
+        order: 5
     unlimited: true
