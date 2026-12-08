@@ -1,5 +1,8 @@
 'use strict';
-const { exec } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { exec, execFile } = require('child_process');
 const U = require('./util');
 
 // 构建与发布:
@@ -9,6 +12,16 @@ const U = require('./util');
 // 任务串行执行:同一时间只允许一个构建/发布任务,日志存 ring buffer 供前端轮询
 
 const MAX_LOG = 500;
+
+// Publish only blog-owned paths; standalone projects and local scratch files stay out.
+const BLOG_PATHS = [
+  'source', 'themes', 'functions', 'scripts', 'scaffolds', 'docs',
+  'admin', 'count-worker', 'images', 'img', 'data', 'archives',
+  'categories', '2026', '.github',
+  '_config.yml', '_config.butterfly.yml', '_config.landscape.yml', '_admin-config.yml',
+  '.nojekyll', 'package.json', 'package-lock.json', 'wrangler.toml',
+  '.gitignore', 'publish-blog.bat',
+];
 
 const state = {
   task: null,           // { name, status: running|ok|error, startedAt, endedAt }
@@ -31,6 +44,79 @@ function sh(cmd, opts = {}) {
       resolve({ err, stdout: stdout || '', stderr: stderr || '' });
     });
   });
+}
+
+function git(cwd, args, env = {}) {
+  return new Promise(resolve => {
+    execFile('git', args, {
+      cwd, env: { ...process.env, ...env }, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024, windowsHide: true,
+    }, (err, stdout, stderr) => {
+      resolve({ err, stdout: stdout || '', stderr: stderr || '' });
+    });
+  });
+}
+
+function gitError(command, result) {
+  const detail = (result.stderr || result.stdout || result.err?.message || '').trim();
+  return new Error(`${command} 失败${result.err ? `(退出码 ${result.err.code})` : ''}${detail ? `: ${detail}` : ''}`);
+}
+
+async function commitBlogChanges(message, log = () => {}, cwd = U.ROOT) {
+  // Keep every managed path in the pathspec, including directories deleted from disk.
+  const paths = [...BLOG_PATHS];
+  if (!paths.length) throw new Error('仓库中找不到可提交的博客路径');
+
+  // Never include a path that already has staged content, even if it was modified again afterwards.
+  let r = await git(cwd, ['diff', '--cached', '--name-only', '-z', 'HEAD']);
+  if (r.err) throw gitError('git diff --cached', r);
+  const alreadyStaged = new Set(r.stdout.split('\0').filter(Boolean));
+
+  r = await git(cwd, ['diff', '--ignore-space-at-eol', '--name-only', '-z', '--', ...paths]);
+  if (r.err) throw gitError('git diff', r);
+  const changed = r.stdout.split('\0').filter(Boolean).filter(p => !alreadyStaged.has(p));
+
+  r = await git(cwd, ['ls-files', '--others', '--exclude-standard', '-z', '--', ...paths]);
+  if (r.err) throw gitError('git ls-files --others', r);
+  const untracked = r.stdout.split('\0').filter(Boolean).filter(p => !alreadyStaged.has(p));
+  const files = [...new Set([...changed, ...untracked])];
+
+  if (!files.length) {
+    if (alreadyStaged.size) log(`(检测到 ${alreadyStaged.size} 个已暂存文件,为保留暂存区内容而跳过提交)`);
+    else log('(没有博客相关改动,跳过提交)');
+    return { committed: false, files, paths, skippedStaged: [...alreadyStaged] };
+  }
+
+  // Build this commit from HEAD in an isolated index, so unrelated staged files cannot leak into it.
+  const indexDir = fs.mkdtempSync(path.join(os.tmpdir(), 'blog-publish-index-'));
+  const indexEnv = { GIT_INDEX_FILE: path.join(indexDir, 'index') };
+  try {
+    r = await git(cwd, ['read-tree', 'HEAD'], indexEnv);
+    if (r.err) throw gitError('git read-tree', r);
+
+    r = await git(cwd, ['add', '-A', '--', ...files], indexEnv);
+    if (r.err) throw gitError('git add', r);
+
+    r = await git(cwd, ['diff', '--cached', '--ignore-space-at-eol', '--quiet', 'HEAD', '--', ...files], indexEnv);
+    if (!r.err) {
+      log('(没有博客相关改动,跳过提交)');
+      return { committed: false, files, paths, skippedStaged: [...alreadyStaged] };
+    }
+    if (r.err.code !== 1) throw gitError('git diff --cached --quiet', r);
+
+    r = await git(cwd, ['commit', '-m', message], indexEnv);
+    if (r.err) throw gitError('git commit', r);
+
+    // Refresh only the committed paths. Pre-existing staged files outside this set remain untouched.
+    r = await git(cwd, ['reset', '--quiet', 'HEAD', '--', ...files]);
+    if (r.err) throw gitError('git reset', r);
+
+    if (r.stdout.trim()) log(r.stdout.trim());
+    log(`✔ 已提交博客相关改动(${files.length} 个文件)`);
+    if (alreadyStaged.size) log(`(保留 ${alreadyStaged.size} 个原有暂存文件,未包含在本次提交)`);
+    return { committed: true, files, paths, skippedStaged: [...alreadyStaged] };
+  } finally {
+    fs.rmSync(indexDir, { recursive: true, force: true });
+  }
 }
 
 async function runTask(name, steps) {
@@ -77,9 +163,7 @@ function generate() {
 async function publish(message) {
   const msg = String(message || 'update').replace(/"/g, "'");
   return runTask('发布(git push)', [
-    { cmd: 'git add -A' },
-    // 无改动时 commit 返回非零退出码属正常
-    { cmd: `git commit -m "${msg}"`, ignoreExitCode: true },
+    { label: '提交博客相关改动', fn: log => commitBlogChanges(msg, log) },
     { cmd: 'git push' },
     // push 后 CI 会新建部署;先删最旧的,把 Deployment Storage 总量压在保留数内。
     // 未配置 Token 或清理失败都只记日志,不影响发布结果。
@@ -155,4 +239,7 @@ function status() {
   };
 }
 
-module.exports = { generate, publish, previewStart, previewStop, previewStatus, status };
+module.exports = {
+  BLOG_PATHS, commitBlogChanges,
+  generate, publish, previewStart, previewStop, previewStatus, status,
+};

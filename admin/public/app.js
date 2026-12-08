@@ -335,7 +335,7 @@ async function savePost(silent) {
   }
   ED.origTitle = ED.data.title; ED.origDate = ED.data.date; checkPermalinkChange();
   if (r.warnings && r.warnings.length) toast(r.warnings.join(' '), 'err');
-  else if (!silent) toast(r.renamed ? '已保存(md 与图片文件夹已随标题重命名)' : '已保存', 'ok');
+  else if (!silent) toast(r.renamed ? '已保存到本地(md 与图片文件夹已随标题重命名),尚未推送 GitHub' : '已保存到本地,尚未推送 GitHub', 'ok');
 }
 function permalinkOf(title, date) {
   const d = String(date || '');
@@ -598,7 +598,7 @@ function renderPlanBox() {
         <button onclick="saveResearch()">💾 保存修改</button>
         <button class="ghost" onclick="addTimeline(RA.curPi);renderPlanBox()">＋ 仅加空白条目</button>
         <span class="muted" id="ra-save-hint"></span>
-        <span class="muted">行内改元信息后需点「保存修改」;新建/删除会立即生效并自动保存</span>
+        <span class="muted">行内改元信息后需点「保存修改」;新建/删除会立即生效并自动保存到本地</span>
       </div>
     </div>`;
 }
@@ -859,10 +859,10 @@ async function saveResearch() {
   const box = $('#data-warn');
   if (box) box.innerHTML = r.warnings.length
     ? `<div class="warnbox">⚠️ 存在断链(链接与文章标题不匹配):<br>${r.warnings.map(esc).join('<br>')}</div>`
-    : `<div class="okbox">已保存,断链校验通过</div>`;
+    : `<div class="okbox">已保存到本地,断链校验通过;尚未推送 GitHub</div>`;
   const hint = $('#ra-save-hint');
-  if (hint) hint.textContent = '';
-  toast(r.warnings.length ? `已保存,但有 ${r.warnings.length} 条断链` : 'research.yml 已保存', 'ok');
+  if (hint) hint.textContent = '本地已保存 · 尚未推送 GitHub';
+  toast(r.warnings.length ? `已保存到本地,但有 ${r.warnings.length} 条断链;尚未推送 GitHub` : 'research.yml 已保存到本地,尚未推送 GitHub', 'ok');
 }
 
 // —— bangumi.yml(已迁移:追番内容由线上 D1 管理,此编辑器退役) ——
@@ -1038,7 +1038,7 @@ async function vBuild() {
           <a id="pv-link" href="#" target="_blank" style="display:none">打开预览 ↗</a></div>
         <div class="console mt8" id="pv-log" style="max-height:180px"></div></div>
       <div class="panel"><h3>发布到线上</h3>
-        <p class="muted mb8" style="font-size:12px">发布 = git add + commit + push,push 后 GitHub Actions 会自动构建并部署到 GitHub Pages 和 Cloudflare Pages。</p>
+        <p class="muted mb8" style="font-size:12px">发布 = 仅提交博客相关文件 + commit + push;无改动时跳过 commit。push 后 GitHub Actions 会自动构建并部署到 GitHub Pages 和 Cloudflare Pages。</p>
         <div class="toolbar"><input type="text" id="commit-msg" placeholder="提交信息(默认 update)" style="width:240px">
           <button onclick="doPublish()">🚀 发布</button>
           <button class="ghost" onclick="doGenerate()">🔨 本地构建验证</button></div>
@@ -1048,8 +1048,8 @@ async function vBuild() {
   refreshBuildStatus();
   pollTimer = setInterval(refreshBuildStatus, 2000);
 }
-async function refreshBuildStatus() {
-  const s = await api('/api/build/status');
+async function refreshBuildStatus(statusData) {
+  const s = statusData || await api('/api/build/status');
   const ps = $('#pv-state');
   if (ps) ps.innerHTML = s.previewRunning
     ? `✅ 预览运行中,端口 ${s.previewPort} <a href="http://localhost:${s.previewPort}/" target="_blank">打开 ↗</a>`
@@ -1063,6 +1063,7 @@ async function refreshBuildStatus() {
     tl.textContent = s.logs.length ? s.logs.join('\n') : '暂无任务';
     tl.scrollTop = tl.scrollHeight;
   }
+  return s;
 }
 async function previewStart() {
   const s = await api('/api/settings');
@@ -1082,8 +1083,23 @@ async function doGenerate() {
 async function doPublish() {
   const msg = $('#commit-msg').value.trim();
   if (!(await confirmBox(msg ? `提交信息:「${msg}」,确认发布?` : '使用默认提交信息「update」,确认发布?'))) return;
-  await api('/api/build/publish', { json: { message: msg || undefined } });
-  toast('发布任务已开始,日志见下方', 'ok');
+  try {
+    const r = await api('/api/build/publish', { json: { message: msg || undefined } });
+    toast('发布任务已开始,正在等待最终结果…', 'ok');
+    const startedAt = r.task && r.task.startedAt;
+    for (let i = 0; i < 600; i++) {
+      const s = await refreshBuildStatus();
+      if (s.task && s.task.startedAt === startedAt && (s.task.status === 'ok' || s.task.status === 'error')) {
+        if (s.task.status === 'ok') toast('发布完成:改动已推送到 GitHub', 'ok');
+        else toast('发布失败,请查看下方任务日志', 'err');
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    toast('发布任务仍在运行,请稍后查看任务日志', 'err');
+  } catch (e) {
+    toast('发布失败: ' + e.message, 'err');
+  }
 }
 
 // ---------- 摸鱼页网址推荐 ----------
