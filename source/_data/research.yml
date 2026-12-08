@@ -131,7 +131,7 @@ plans:
         order: 4
       - date: 2026-12-08
         title: 多科室临床任务和评测设计-系统架构参考
-        track: ''
+        track: research
         summary: 'ClinicalLab: Aligning Agents for Multi-Departmental Clinical Diagnostics in the Real World'
         link: 多科室临床任务和评测设计-系统架构参考
         label: 多科室临床任务和评测设计-系统架构参考
